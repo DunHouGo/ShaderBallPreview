@@ -17,6 +17,8 @@
 #import <Metal/Metal.h>
 #import <MetalKit/MetalKit.h>
 
+#include <mach-o/dyld.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1055,11 +1057,49 @@ void draw_app(AppState& state) {
     draw_help(state);
 }
 
+/// Directory that holds the running executable, so a copied/packaged build can
+/// find its bundled samples without relying on the current working directory.
+std::string executable_directory() {
+    char raw[4096];
+    std::uint32_t size = sizeof(raw);
+    if (_NSGetExecutablePath(raw, &size) == 0) {
+        std::error_code ec;
+        const fs::path resolved = fs::weakly_canonical(fs::path(raw), ec);
+        return (ec ? fs::path(raw) : resolved).parent_path().string();
+    }
+    std::error_code ec;
+    return fs::current_path(ec).string();
+}
+
+std::string resolve_default_library() {
+    std::error_code ec;
+    const fs::path exe = executable_directory();
+    const std::vector<fs::path> candidates = {
+        fs::current_path(ec) / "examples" / "plank_flooring_04",
+        exe / "Samples" / "plank_flooring_04",
+        exe / ".." / "Samples" / "plank_flooring_04",
+        exe / ".." / ".." / "Samples" / "plank_flooring_04",
+        fs::current_path(ec) / "Samples" / "plank_flooring_04",
+    };
+    for (const auto& candidate : candidates) {
+        if (fs::is_directory(candidate / "textures", ec)) {
+            const fs::path canonical = fs::weakly_canonical(candidate, ec);
+            return (ec ? candidate : canonical).string();
+        }
+    }
+    return {};
+}
+
 void init_app(AppState& state) {
     state.settings.width = 768;
     state.settings.height = 768;
     state.settings.spp = 16;
-    if (!g_initial_library.empty()) state.library_path = g_initial_library;
+    if (!g_initial_library.empty()) {
+        state.library_path = g_initial_library;
+    } else {
+        const std::string bundled = resolve_default_library();
+        if (!bundled.empty()) state.library_path = bundled;
+    }
     if (!g_initial_settings.empty()) {
         auto loaded = sbp::load_settings_file(g_initial_settings);
         if (loaded.ok()) state.settings = loaded.value();
@@ -1082,6 +1122,18 @@ void init_app(AppState& state) {
 void shutdown_app(AppState& state) {
     if (state.worker_started) state.worker.stop();
     state.worker_started = false;
+}
+
+/// The window delegate and the capture path can both reach shutdown (capture
+/// calls terminate, which closes the window and fires windowWillClose), so the
+/// teardown must be idempotent.
+void shutdown_gui(AppState& state) {
+    if (ImGui::GetCurrentContext() != nullptr) {
+        ImGui_ImplMetal_Shutdown();
+        ImGui_ImplOSX_Shutdown();
+        ImGui::DestroyContext();
+    }
+    shutdown_app(state);
 }
 
 }  // namespace
@@ -1224,10 +1276,7 @@ void shutdown_app(AppState& state) {
         std::fprintf(stderr, "[sbp-gui] capture %s: %s\n",
                      written.ok() ? "written" : "FAILED", g_capture_path.c_str());
         if (!written.ok()) std::fprintf(stderr, "[sbp-gui] %s\n", written.error().message.c_str());
-        ImGui_ImplMetal_Shutdown();
-        ImGui_ImplOSX_Shutdown();
-        ImGui::DestroyContext();
-        shutdown_app(state);
+        shutdown_gui(state);
         [timer invalidate];
         [NSApp terminate:nil];
     }
@@ -1272,10 +1321,7 @@ void shutdown_app(AppState& state) {
 }
 
 - (void)windowWillClose:(NSNotification*)notification {
-    shutdown_app(app());
-    ImGui_ImplMetal_Shutdown();
-    ImGui_ImplOSX_Shutdown();
-    ImGui::DestroyContext();
+    shutdown_gui(app());
 }
 
 @end

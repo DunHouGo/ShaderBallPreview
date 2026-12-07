@@ -102,6 +102,28 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release -DSBP_WERROR=ON
 cmake --build out/verify -j 8
 ```
 
+### 打包成"拷走即用"的一包
+
+```bash
+./tools/package_macos.sh
+```
+
+产物在 `out/dist/ShaderBallPreview-<版本>-macos-<arch>/`：
+
+```
+sbp                      CLI（strip 后）
+sbp-gui                  图形编辑器
+lib/                     OpenEXR 闭包（路径已改写为 @executable_path/lib）
+Samples/plank_flooring_04 示例素材
+启动编辑器.command        双击打开 GUI
+使用说明.txt
+```
+
+脚本会 copy → strip → 改写 `@rpath` → ad-hoc 重签名（Apple Silicon 必需），并跑三项自检：
+`version`、单张渲染（检查 backend 与耗时）、GUI 离屏截图。同时用 `ditto` 生成同名 `.zip`。
+整个目录可直接拷到另一台 Mac 上运行；若通过网络下载被 Gatekeeper 挡住，右键 → 打开，或
+`xattr -dr com.apple.quarantine <目录>`。
+
 ### 构建开关
 
 | 选项 | 默认 | 说明 |
