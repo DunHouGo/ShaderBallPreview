@@ -54,6 +54,20 @@
       }
     },
     {
+      "name": "macos-lite",
+      "displayName": "macOS lite artifact (MinSizeRel, no EXR, no tests)",
+      "inherits": "macos-release",
+      "binaryDir": "${sourceDir}/out/build/macos-lite",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "MinSizeRel",
+        "SBP_WITH_EXR": "OFF",
+        "SBP_BUILD_TESTS": "OFF",
+        "SBP_BUILD_PYTHON": "OFF",
+        "SBP_BUILD_MCP": "OFF",
+        "SBP_WERROR": "ON"
+      }
+    },
+    {
       "name": "windows-msvc-debug",
       "displayName": "Windows Debug (MSVC + Ninja)",
       "inherits": "base",
@@ -100,6 +114,20 @@
         "SBP_BUILD_BENCH": "ON",
         "SBP_BUILD_TESTS": "OFF"
       }
+    },
+    {
+      "name": "windows-msvc-lite",
+      "displayName": "Windows lite artifact (MinSizeRel, no EXR, no tests)",
+      "inherits": "windows-msvc-release",
+      "binaryDir": "${sourceDir}/out/build/windows-msvc-lite",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "MinSizeRel",
+        "SBP_WITH_EXR": "OFF",
+        "SBP_BUILD_TESTS": "OFF",
+        "SBP_BUILD_PYTHON": "OFF",
+        "SBP_BUILD_MCP": "OFF",
+        "SBP_WERROR": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -122,6 +150,14 @@
     {
       "name": "bench",
       "configurePreset": "bench"
+    },
+    {
+      "name": "macos-lite",
+      "configurePreset": "macos-lite"
+    },
+    {
+      "name": "windows-msvc-lite",
+      "configurePreset": "windows-msvc-lite"
     }
   ],
   "testPresets": [

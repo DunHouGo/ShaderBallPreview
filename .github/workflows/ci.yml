@@ -78,3 +78,35 @@ jobs:
   #       run: |
   #         python -m pip install bindings/python/dist/*.whl
   #         python -c "import sbp; print(sbp.__version__)"
+
+  # Enforces the product constraint from ADR 0003: the lite artifact is a single
+  # file with no extra runtime dependencies, and it must stay under 800 KB.
+  lite-artifact:
+    name: lite artifact budget
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure lite preset
+        run: cmake --preset macos-lite
+
+      - name: Build lite preset
+        run: cmake --build --preset macos-lite --parallel
+
+      - name: Assert single-file size (<= 800 KB)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=out/build/macos-lite/bin/sbp
+          strip -x "$BIN"
+          SIZE=$(stat -f%z "$BIN")
+          echo "lite binary: ${SIZE} bytes"
+          test "$SIZE" -le 800000
+
+      - name: Assert no extra dylib dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEPS=$(otool -L out/build/macos-lite/bin/sbp | tail -n +2 | grep '@rpath' | wc -l | tr -d ' ')
+          echo "rpath dependencies: ${DEPS}"
+          test "$DEPS" -eq 0
