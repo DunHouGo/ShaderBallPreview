@@ -21,6 +21,10 @@ cmake --build out/verify -j
 
 产物：`out/build/<preset>/bin/sbp`。
 
+依赖形态：OpenEXR 以动态库链接（`@rpath`），**本机运行无碍**；若要分发二进制，需随包带上
+`libOpenEXR*/libImath*` 或让目标机安装 OpenEXR，也可用 `-DSBP_WITH_EXR=OFF` 产出不依赖 EXR 的精简版。
+Metal 为系统框架，无额外分发成本。
+
 ---
 
 ## 2. 命令总览
