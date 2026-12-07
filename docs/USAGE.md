@@ -21,6 +21,15 @@ cmake --build out/verify -j
 
 产物：`out/build/<preset>/bin/sbp`。
 
+两种产出形态：
+
+```bash
+cmake --preset macos-lite && cmake --build --preset macos-lite   # 564 KB，无额外依赖（无 EXR）
+cmake --preset macos-release && cmake --build --preset macos-release  # 939 KB + OpenEXR 6.7 MB
+```
+
+精简版对 EXR 绑定会给出 `texture-unreadable` 并回退（粗糙度取 `arm.G`、法线用置换凹凸）。
+
 依赖形态：OpenEXR 以动态库链接（`@rpath`），**本机运行无碍**；若要分发二进制，需随包带上
 `libOpenEXR*/libImath*` 或让目标机安装 OpenEXR，也可用 `-DSBP_WITH_EXR=OFF` 产出不依赖 EXR 的精简版。
 Metal 为系统框架，无额外分发成本。

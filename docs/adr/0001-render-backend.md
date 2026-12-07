@@ -1,6 +1,6 @@
 # ADR 0001：渲染后端采用 Vulkan 1.3 + MoltenVK
 
-- 状态：已接受（M0）
+- 状态：部分被 ADR 0003 取代（Windows 首选改为 D3D12；Vulkan 降为可选项）
 - 日期：2026-12-07
 - 相关：`include/sbp/render/backend.hpp`、`docs/DEVELOPMENT_PLAN.md` §2.1
 

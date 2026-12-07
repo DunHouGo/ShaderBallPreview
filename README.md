@@ -43,6 +43,18 @@ ctest --test-dir out/build/macos-release --output-on-failure
 cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify -j
 ```
 
+### 产物体积
+
+「轻量」按**最终产物**衡量：单文件、无额外运行时、拷贝即用。
+
+| 形态 | 命令 | 体积 | 额外依赖 |
+|------|------|------|---------|
+| 精简版 | `cmake --preset macos-lite` | **564 KB**（strip 后） | 0 |
+| 完整版 | `cmake --preset macos-release` | 939 KB | OpenEXR 系 5 个 dylib ≈ 6.7 MB |
+
+Metal 是系统框架、MSL 内嵌在二进制里（≈15 KB），渲染后端本身不产生分发字节；
+体积几乎完全由 OpenEXR 决定。取舍与后续计划见 [ADR 0003](docs/adr/0003-lightweight-artifact.md)。
+
 ### 构建开关
 
 | 选项 | 默认 | 说明 |
@@ -52,6 +64,9 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify 
 | `SBP_ENABLE_VULKAN` | OFF | 启用 GPU 后端（M2 接线后生效） |
 | `SBP_WITH_EXR` | ON | 找到 OpenEXR 时启用 EXR 解码（DWA/DWAB 亦支持） |
 | `SBP_ENABLE_METAL` | ON（仅 Apple） | 构建 Metal 计算后端（运行时编译 MSL） |
+
+预设：`macos-release`（完整）、`macos-lite`（精简，无 EXR/测试/绑定）、
+`windows-msvc-release`、`windows-msvc-lite`、`bench`。
 | `SBP_BUILD_PYTHON` | OFF | pybind11 模块（M4） |
 | `SBP_BUILD_MCP` | OFF | MCP stdio 服务器（M4） |
 | `SBP_BUILD_BENCH` | OFF | 基准测试目标（M5） |
@@ -165,6 +180,7 @@ docs/            开发计划、使用手册、识别规范、基准方案、ADR
 - [性能基准方案](docs/BENCHMARK_PLAN.md) — 场景矩阵、度量方法、门禁与对照实验
 - [ADR 0001：渲染后端](docs/adr/0001-render-backend.md)
 - [ADR 0002：Metal 后端](docs/adr/0002-metal-backend.md)
+- [ADR 0003：轻量产物的技术栈取舍](docs/adr/0003-lightweight-artifact.md)
 
 ---
 
