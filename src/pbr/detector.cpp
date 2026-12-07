@@ -42,7 +42,22 @@ std::string strip_separators(const std::string& s) {
     return out;
 }
 
+/// Length of the run of trailing digits in `s` (0 when the last char is not a digit).
+std::size_t trailing_digit_run(const std::string& s) {
+    std::size_t run = 0;
+    for (auto it = s.rbegin(); it != s.rend(); ++it) {
+        if (!std::isdigit(static_cast<unsigned char>(*it))) break;
+        ++run;
+    }
+    return run;
+}
+
 /// Split a filename stem on [-_. ] and on lower->upper camel boundaries.
+///
+/// `4K` / `2k` must stay a single token: the camel splitter would otherwise cut
+/// `_4K` into `4` + `K`, the resolution-token check would never fire, and the
+/// map-tag alias lookup (which runs on the token tail) would miss. That single
+/// detail used to fragment every `_4K`-named set into one set per file.
 std::vector<std::string> split_tokens(const std::string& stem) {
     std::vector<std::string> tokens;
     std::string current;
@@ -61,7 +76,9 @@ std::vector<std::string> split_tokens(const std::string& stem) {
         }
         if (std::isupper(u) && !current.empty()) {
             const unsigned char prev = static_cast<unsigned char>(current.back());
-            if (std::islower(prev) || std::isdigit(prev)) flush();
+            const std::size_t digits = trailing_digit_run(current);
+            const bool resolution_suffix = digits >= 1 && digits <= 2 && (c == 'K');
+            if (!resolution_suffix && (std::islower(prev) || std::isdigit(prev))) flush();
         }
         current.push_back(c);
     }
@@ -288,6 +305,23 @@ bool match_alias(ScannedFile& file, const std::string& profile_id) {
     return false;
 }
 
+/// The regex only proves "this stem contains a map tag"; it does not say which
+/// tokens form the tag. Drop the shortest trailing token run that appears inside
+/// the regex match, so `T_Rock_Moss_BC_4K` keeps `T_Rock_Moss` as its residual
+/// instead of its whole stem. Without this, every file of a regex-matched set got
+/// a distinct residual and the set splintered into one pseudo-set per texture.
+void trim_matched_tag(ScannedFile& file, const std::string& match_text) {
+    const std::string match_key = strip_separators(match_text);
+    const std::size_t n = file.tokens.size();
+    for (std::size_t span = std::min<std::size_t>(3, n); span >= 1; --span) {
+        const std::string candidate = join_tokens(file.tokens, n - span);
+        if (candidate.size() < 2) continue;
+        if (match_key.find(candidate) == std::string::npos) continue;
+        file.tokens.resize(n - span);
+        return;
+    }
+}
+
 /// L2: profile regex fallback.
 bool match_regex(ScannedFile& file, const std::vector<NamingProfile>& profiles) {
     for (const auto& profile : profiles) {
@@ -298,7 +332,8 @@ bool match_regex(ScannedFile& file, const std::vector<NamingProfile>& profiles) 
             } catch (const std::regex_error&) {
                 continue;
             }
-            if (!std::regex_search(file.stem, re)) continue;
+            std::smatch found;
+            if (!std::regex_search(file.stem, found, re)) continue;
 
             file.role = rule.role;
             file.packed = rule.packed_channels.empty() ? std::vector<ChannelRole>{}
@@ -309,6 +344,7 @@ bool match_regex(ScannedFile& file, const std::vector<NamingProfile>& profiles) 
             file.rule_id = rule.id;
             file.evidence = "regex:" + rule.id;
             file.profile_bonus = profile.profile_bonus;
+            trim_matched_tag(file, found.str());
             return true;
         }
     }
@@ -345,7 +381,8 @@ bool is_ignored_name(const std::string& lower_name) {
 }
 
 std::vector<fs::path> scan_files(const fs::path& root, const DetectOptions& options,
-                                 std::vector<std::string>& warnings, std::size_t& scanned) {
+                                 std::vector<std::string>& warnings, std::size_t& scanned,
+                                 std::vector<std::string>& depth_truncated) {
     std::vector<fs::path> files;
     std::error_code ec;
     const int max_depth = options.max_depth;
@@ -359,6 +396,7 @@ std::vector<fs::path> scan_files(const fs::path& root, const DetectOptions& opti
             if (options.ignore_hidden && name.front() == '.') continue;
             if (entry.is_directory()) {
                 if (depth + 1 <= max_depth) walk(p, depth + 1);
+                else depth_truncated.push_back(p.string());
                 continue;
             }
             if (!entry.is_regular_file()) continue;
@@ -393,12 +431,18 @@ float coverage_of(const MaterialSet& set) {
     return static_cast<float>(present) / static_cast<float>(required.size());
 }
 
-MaterialSet build_set(Group& group) {
+MaterialSet build_set(Group& group, const DetectOptions& options) {
     MaterialSet set;
     set.name = group.display_name.empty() ? fs::path(group.source_dir).filename().string()
                                           : group.display_name;
     set.source_dir = group.source_dir;
     set.profile_id = group.profile_id;
+
+    if (options.max_files_per_set > 0 && group.files.size() > options.max_files_per_set) {
+        set.warnings.push_back("set-too-many-files: " +
+                               std::to_string(group.files.size()) + " (soft limit " +
+                               std::to_string(options.max_files_per_set) + ")");
+    }
 
     auto relativize = [&](const std::string& absolute_path) {
         std::error_code rel_ec;
@@ -487,7 +531,7 @@ MaterialSet build_set(Group& group) {
     if (set.find(TextureRole::Normal) == nullptr) {
         set.warnings.push_back("missing-normal");
     }
-    if (set.confidence < 0.85f) {
+    if (set.confidence < options.auto_accept_confidence) {
         set.warnings.push_back("low-confidence-set");
     }
     return set;
@@ -547,8 +591,23 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
     }
 
     DetectReport report;
+    std::vector<std::string> depth_truncated;
     std::vector<fs::path> files = scan_files(root, options_, report.warnings,
-                                             report.stats.files_scanned);
+                                             report.stats.files_scanned, depth_truncated);
+    report.stats.directories_depth_limited = depth_truncated.size();
+    if (!depth_truncated.empty()) {
+        report.warnings.push_back("depth-truncated: " + std::to_string(depth_truncated.size()) +
+                                  " directory(ies) below max_depth=" +
+                                  std::to_string(options_.max_depth) +
+                                  " were not scanned (raise --max-depth)");
+        for (std::size_t i = 0; i < depth_truncated.size() && i < 5; ++i) {
+            report.warnings.push_back("  depth-skipped: " + depth_truncated[i]);
+        }
+        if (depth_truncated.size() > 5) {
+            report.warnings.push_back("  depth-skipped: ... " +
+                                      std::to_string(depth_truncated.size() - 5) + " more");
+        }
+    }
 
     // ---- cache pass: trust fresh sidecars and skip re-detection for their files
     std::set<std::string> consumed;
@@ -626,13 +685,23 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
     // Attach profile attribution per group, then materialise sets.
     for (auto& [key, group] : groups) {
         group.profile_id = detect_profile_id(group.files);
-        if (group.files.size() == 1 &&
-            group.profile_id == "generic" &&
-            group.files.front().role == TextureRole::Unknown) {
-            report.warnings.push_back("skipped-single-unknown: " + group.source_dir);
+        // A group where every file failed role classification is not a material
+        // set; report it as such instead of letting it fall through to the
+        // low-confidence rejection (which used to hide whole non-latin folders).
+        bool any_known = false;
+        for (const auto& file : group.files) {
+            if (file.role != TextureRole::Unknown) {
+                any_known = true;
+                break;
+            }
+        }
+        if (!any_known) {
+            report.warnings.push_back("unrecognized-group: " + group.display_name + " (" +
+                                      std::to_string(group.files.size()) + " file(s) in " +
+                                      group.source_dir + ")");
             continue;
         }
-        MaterialSet set = build_set(group);
+        MaterialSet set = build_set(group, options_);
         set.id = make_set_id(set.source_dir, set.name);
         set.detected_at_epoch = std::time(nullptr);
 

@@ -164,9 +164,18 @@ strip res = "brick_wall_02-basecolor"
 strip map = "brick_wall_02"        ← 聚类键 = (目录, lowercase(残干), 归一化分隔符)
 ```
 
-- 若残干为空（如 `BaseColor.png`），聚类键回退为目录名本身（单图/散图场景）。
-- 同键文件组成候选集，**只有 ≥2 个文件或命中 layout_hint 的单文件**才升级为 `MaterialSet`。
-- 跨子目录（`textures/`、`maps/`、`4k/`）允许合并：聚类键取父目录名，深度不超过 `max_depth=3`。
+- 若残干为空（如 `BaseColor.png`），聚类键回退为整个 stem。
+- 同键文件组成候选集；是否成为 `MaterialSet` 只由置信度阈值决定（见 §5.4）。
+  单文件套图（只有一张 BaseColor）会被接受，并带 `missing-normal` + `low-confidence-set`。
+- **不跨子目录合并**：聚类键 = (父目录, 残干)。`4k/` 与 `1k/` 下的同名套图各自成一套，
+  这样不会把 A 目录的 `wood` 与 B 目录的 `wood` 混成一套十几张贴图的怪物。
+- 递归深度由 `DetectOptions::max_depth`（默认 3，CLI `--max-depth`）限制；超出部分在报告中
+  给出 `depth-truncated` 与 `depth-skipped: <dir>`，不会静默丢弃。
+- 分辨率 token 匹配大小写不敏感（`_4K` == `_4k`）。分词器会把"数字 + K"保留为单 token：
+  否则 camelCase 切分会把 `4K` 切成 `4` + `K`，别名表（按 token 尾部查表）命中失败，
+  一套图会被拆成每个文件一套，绝大多数随后被置信度拒掉。
+- 正则兜底（L2）命中后同样要剥掉地图标记再取残干，与别名路径（L1）保持一致；
+  否则残干里带着 `_BC_4K`，同一套图的每个文件都会得到不同的聚类键。
 
 ### 5.3 角色冲突消解
 

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -50,6 +51,28 @@ std::string extension_for(OutputFormat format) {
         case OutputFormat::Png: break;
     }
     return ".png";
+}
+
+/// Different folders routinely share a display name ("wood", "brick", "concrete"),
+/// so `{set_name}_{w}x{h}.png` silently made later sets overwrite earlier ones.
+/// Only the colliding names get a suffix, which keeps every non-colliding output
+/// path — and therefore resume behaviour — byte-identical to before.
+std::string disambiguate_name(const std::string& file, const MaterialSet& material,
+                              std::size_t index, std::set<std::string>& used) {
+    const fs::path path(file);
+    const std::string ext = path.extension().string();
+    const std::string stem = path.stem().string();
+    const fs::path dir = path.parent_path();
+    const std::string tag =
+        material.id.size() >= 8 ? material.id.substr(0, 8) : std::to_string(index + 1);
+
+    std::string candidate = (dir / (stem + "_" + tag + ext)).string();
+    unsigned salt = 2;
+    while (!used.insert(candidate).second) {
+        candidate = (dir / (stem + "_" + tag + "_" + std::to_string(salt) + ext)).string();
+        ++salt;
+    }
+    return candidate;
 }
 
 /// A resumed run must not skip a file that a previous crash left truncated.
@@ -153,6 +176,7 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
     report.items.resize(count);
     // Pre-fill identity fields so every material is addressable even when the
     // run stops early (continue_on_error = false).
+    std::set<std::string> used_names;
     for (std::size_t i = 0; i < count; ++i) {
         const MaterialSet& material = spec_.materials[i];
         BatchItemResult& item = report.items[i];
@@ -160,6 +184,11 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
         item.set_name = material.name;
         std::string file = format_name(spec_.filename_pattern, material, spec_.settings);
         if (!fs::path(file).has_extension()) file += extension_for(spec_.format);
+        if (!used_names.insert(file).second) {
+            const std::string unique = disambiguate_name(file, material, i, used_names);
+            report.warnings.push_back("name-collision: " + item.set_name + " -> " + unique);
+            file = unique;
+        }
         item.output_path = (fs::path(spec_.output_dir) / file).string();
     }
 

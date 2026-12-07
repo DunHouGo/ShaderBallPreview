@@ -53,8 +53,35 @@
     "release_binary_bytes": 1132928,
     "release_extra_dylibs_bytes": 6700000
   },
+  "audit_2026_12_08": {
+    "note": "Independent re-measurement on the same machine, 9-run medians, each render in a fresh process (includes decode + upload + write).",
+    "render_gpu_ms": {
+      "512x512@16spp": 8.26,
+      "512x512@64spp": 19.45,
+      "1024x1024@36spp": 25.79,
+      "1024x1024@64spp": 35.06,
+      "2048x2048@36spp": 51.23
+    },
+    "render_cpu_wall_ms": {
+      "256x256@36spp": 31.47
+    },
+    "render_process_wall_ms": {
+      "512x512@16spp": 133,
+      "1024x1024@36spp": 207,
+      "2048x2048@36spp": 454
+    },
+    "batch_recheck": {
+      "1000_sets_64px_tex": {"throughput_per_s": 85.43, "wall_s": 12.3, "peak_rss_bytes": 49283072},
+      "200_sets_512px_tex_mif1": {"throughput_per_s": 28.31, "peak_rss_bytes": 68157440},
+      "200_sets_512px_tex_mif2": {"throughput_per_s": 51.47, "peak_rss_bytes": 109051904},
+      "200_sets_512px_tex_mif4": {"throughput_per_s": 95.71, "peak_rss_bytes": 183500800},
+      "200_sets_512px_tex_w8_mif8": {"throughput_per_s": 99.26, "peak_rss_bytes": 330301440},
+      "200_sets_512px_tex_1024@32_mif4": {"throughput_per_s": 29.34, "peak_rss_bytes": 232783872}
+    },
+    "detect_ms": {"48_files": 3.45, "12_files": 1.96}
+  },
   "tests": {
-    "ctest": 4,
+    "ctest": 6,
     "tiff_fixtures": 9
   }
 }

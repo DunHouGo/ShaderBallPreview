@@ -81,6 +81,7 @@ void print_usage() {
         "\n"
         "DETECTION / BACKEND\n"
         "  --profile <id>      Restrict to one profile (gsg|polyhaven|fab|polygon)\n"
+        "  --max-depth <n>     Directory recursion depth, 0..64 (default: 3)\n"
         "  --refresh           Ignore cached .pbr.json and re-detect\n"
         "  --no-cache          Do not read or write sidecars\n"
         "  --backend <name>    vulkan|metal|cpu (default: auto, GPU first)\n"
@@ -102,6 +103,7 @@ struct Args {
     int spp = 16;
     int workers = 0;
     int max_in_flight = 2;
+    int max_depth = 3;
     float key_azimuth = 40.0f;
     float key_elevation = 35.0f;
     float key_intensity = 1.5f;
@@ -166,6 +168,8 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.workers = std::stoi(next("--workers"));
         } else if (a == "--max-in-flight") {
             args.max_in_flight = std::stoi(next("--max-in-flight"));
+        } else if (a == "--max-depth") {
+            args.max_depth = std::clamp(std::stoi(next("--max-depth")), 0, 64);
         } else if (a == "--key-azimuth") {
             args.key_azimuth = std::stof(next("--key-azimuth"));
         } else if (a == "--key-elevation") {
@@ -254,6 +258,7 @@ bool parse_hex_linear(const std::string& text, float out[3]) {
 sbp::DetectOptions detect_options(const Args& args) {
     sbp::DetectOptions options;
     if (!args.profile.empty()) options.profile_ids = {args.profile};
+    options.max_depth = args.max_depth;
     if (args.refresh) options.cache = sbp::CachePolicy::Refresh;
     if (args.no_cache) options.cache = sbp::CachePolicy::Disabled;
     return options;
@@ -382,6 +387,8 @@ int cmd_detect(const Args& args) {
                             {"sets_found", value.stats.sets_found},
                             {"sidecar_hits", value.stats.sidecar_hits},
                             {"sidecar_misses", value.stats.sidecar_misses},
+                            {"directories_depth_limited",
+                             value.stats.directories_depth_limited},
                             {"elapsed_ms", value.stats.elapsed_ms}}},
                  {"warnings", value.warnings}};
         std::printf("%s\n", out.dump(2).c_str());
@@ -500,6 +507,12 @@ int cmd_batch(const Args& args) {
         std::fprintf(stderr, "error: no material sets detected\n");
         return kExitRuntime;
     }
+    const std::vector<std::string> detect_warnings = report.value().warnings;
+    if (!args.json) {
+        for (const auto& warning : detect_warnings) {
+            std::fprintf(stderr, "warn: %s\n", warning.c_str());
+        }
+    }
 
     sbp::BatchSpec spec;
     spec.materials = report.value().sets;
@@ -545,11 +558,22 @@ int cmd_batch(const Args& args) {
                  {"throughput_per_s", value.throughput_per_s},
                  {"peak_rss_bytes", value.peak_rss_bytes},
                  {"peak_vram_bytes", value.peak_vram_bytes},
+                 {"warnings", value.warnings},
+                 {"detect_warnings", detect_warnings},
                  {"items", items}};
         std::printf("%s\n", out.dump(2).c_str());
     } else {
         std::printf("\n%zu ok, %zu failed, %zu skipped in %.1f ms (%.2f img/s)\n", value.succeeded,
                     value.failed, value.skipped, value.total_ms, value.throughput_per_s);
+        std::size_t shown = 0;
+        for (const auto& warning : value.warnings) {
+            if (shown++ == 10) {
+                std::fprintf(stderr, "warn: ... %zu more warning(s); use --json to see them\n",
+                             value.warnings.size() - 10);
+                break;
+            }
+            std::fprintf(stderr, "warn: %s\n", warning.c_str());
+        }
     }
     return value.failed == 0 ? kExitOk : kExitRuntime;
 }

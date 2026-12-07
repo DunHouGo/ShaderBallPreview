@@ -60,6 +60,7 @@ sbp version               版本与构建信息
 | 选项 | 说明 |
 |------|------|
 | `--profile <id>` | 只用指定方言（gsg / polyhaven / fab / polygon / generic） |
+| `--max-depth <n>` | 递归深度，`0..64`（默认 3；`0` = 只扫根目录） |
 | `--refresh` | 忽略已有侧车，强制重新识别并覆盖 |
 | `--no-cache` | 不读也不写侧车（纯内存识别，适合校验规则） |
 | `--json` | 输出机器可读结果（sets / stats / warnings） |
@@ -67,10 +68,13 @@ sbp version               版本与构建信息
 
 识别流程：
 
-1. 递归扫描（`max_depth=3`），按扩展名白名单过滤，再做魔数校验（防止把改名的非图片当贴图）。
-2. 剥离尾部分辨率 token（`1k/2k/4k/8k/16k/512…8192`）→ 从尾部 1–3 个 token 组合查别名表（O(1)），未命中才走 profile 正则。
-3. 以"去掉地图标记后的残干"聚类成套；同一角色多文件时专用图优先，打包图（ARM/ORM/RMA）按通道展开。
-4. 计算置信度：`≥0.85` 直接接受，`0.60–0.85` 接受并写 warning，`<0.60` 拒绝。
+1. 递归扫描（`max_depth=3`，可用 `--max-depth` 调整），按扩展名白名单过滤，再做魔数校验（防止把改名的非图片当贴图）。
+   超出深度的目录不会被静默丢弃：报告会给出 `depth-truncated` 与 `depth-skipped: <dir>`，
+   `--json` 的 `stats.directories_depth_limited` 是计数。
+2. 剥离尾部分辨率 token（`1k/2k/4k/8k/16k/512…8192`，**大小写不敏感**，`_4K` 与 `_4k` 等价）→ 从尾部 1–3 个 token 组合查别名表（O(1)），未命中才走 profile 正则；正则命中时同样会剥掉地图标记再取残干。
+3. 以"去掉地图标记后的残干"聚类成套；同一角色多文件时专用图优先，打包图（ARM/ORM/RMA）按通道展开。聚类键含父目录，**不同子目录的同名套图各自成一套**。
+4. 计算置信度：`≥ auto_accept_confidence(0.85)` 直接接受，`0.60–0.85` 接受并写 `low-confidence-set`，`<0.60` 拒绝。
+   组内所有文件都未识别出角色时，报告 `unrecognized-group: <name> (<n> file(s) in <dir>)` 而不是静默消失。
 5. 写侧车（原子 rename），内含每张贴图的 `size + mtime_ns + hash64`。
 
 侧车命名：`<set-name>.pbr.json`，与贴图同目录。字段说明见 `docs/PBR_RECOGNITION.md` §8 与示例 `examples/plank_flooring_04/textures/plank_flooring_04.pbr.json`。
@@ -241,17 +245,22 @@ sbp batch <library> --out renders/ --width 512 --spp 16 --workers 4
 |------|------|------|
 | `--workers <n>` | `min(hw, 4)` | worker 线程数，每线程独立后端实例 |
 | `--max-in-flight <n>` | 2 | 同时 prepare 的材质数（显存/内存保护）；`0` = 跟随 workers |
+| `--max-depth <n>` | 3 | 传给内部 `detect` 的递归深度（`0..64`） |
 | `--no-skip` | 关 | 即使目标文件已存在也重渲染 |
 | `--stop-on-error` | 关 | 首个失败后停止调度；未开始的任务标记为 `Cancelled`，仍逐条出现在报告里 |
 
 行为：
 
 - 先 `detect` 一次，再按 `filename_pattern`（默认 `{set_name}_{w}x{h}.png`）输出。
+- **输出名冲突自动消歧**：不同子目录的同名套图（常见的 `wood`、`brick`）会输出为
+  `wood_512x512.png` 与 `wood_512x512_7f3b892f.png`（后缀取套图 id 前 8 位），并在
+  `BatchReport.warnings` 记一条 `name-collision`。名字不冲突时输出路径与旧版完全一致，
+  因此续跑不受影响。
 - 单套失败只记录 `BatchItemResult{ok=false, error}`，不中断其余任务；失败永不影响其余条目。
 - 目标文件存在**且形态完整**则跳过：PNG 会校验 8 字节签名，写盘先落临时文件再 rename，
   因此崩溃不会留下"看似存在、其实截断"的缓存。
 - `--json` 输出 `succeeded / failed / skipped / total_ms / throughput_per_s / peak_rss_bytes /
-  peak_vram_bytes` 与逐项明细。
+  peak_vram_bytes / warnings / detect_warnings` 与逐项明细。
 
 ### 1000 套实测（Apple M4）
 

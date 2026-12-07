@@ -22,13 +22,13 @@ struct DetectOptions {
     std::vector<std::string> profile_ids;       // empty = all builtin profiles
     std::vector<std::string> extensions = {".png", ".jpg", ".jpeg", ".tga", ".tif",
                                            ".tiff", ".exr", ".hdr", ".ktx2"};
-    int max_depth = 3;                          // directory recursion depth
+    int max_depth = 3;                          // directory recursion depth (0 = root only)
     float auto_accept_confidence = 0.85f;       // >= : silent accept
     float review_confidence = 0.60f;            // [review, accept) : accept + warning
     CachePolicy cache = CachePolicy::Prefer;
     bool split_packed_maps = true;              // expand ORM/ARM into roles
     bool ignore_hidden = true;
-    std::size_t max_files_per_set = 64;
+    std::size_t max_files_per_set = 64;         // soft limit: flags, never truncates
 };
 
 struct DetectStats {
@@ -37,6 +37,7 @@ struct DetectStats {
     std::size_t sidecar_hits = 0;
     std::size_t sidecar_misses = 0;
     std::size_t rule_evaluations = 0;
+    std::size_t directories_depth_limited = 0;  // dirs skipped because of max_depth
     double elapsed_ms = 0.0;
 };
 
@@ -56,7 +57,8 @@ public:
     /// Scan a directory tree and return deduplicated material sets, sorted by name.
     [[nodiscard]] Result<DetectReport> detect_tree(const std::filesystem::path& root) const;
 
-    /// Detect one material set rooted at `dir` (no recursion).
+    /// Detect one material set rooted at `dir` (scans the same tree as
+    /// detect_tree, honouring max_depth, then prefers the set named like `dir`).
     [[nodiscard]] Result<MaterialSet> detect_set(const std::filesystem::path& dir) const;
 
     /// Apply a manual override onto an already-detected set (writes sidecar if enabled).

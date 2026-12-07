@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -215,6 +216,42 @@ int main() {
             check(failed == r.items.size(), "the run stops before the healthy tail");
             check(cancelled == r.items.size() - 1,
                   "unscheduled materials are marked Cancelled rather than dropped");
+        }
+    }
+
+    // ---- name collisions across folders must not overwrite each other
+    {
+        sbp::BatchSpec collide = spec;
+        collide.output_dir = (work / "out_collide").string();
+        collide.skip_existing = false;
+        collide.workers = 1;
+        collide.materials.clear();
+        for (int i = 0; i < 3; ++i) {
+            sbp::MaterialSet material = make_set("wood");
+            material.id = "id-wood-" + std::to_string(i);
+            collide.materials.push_back(material);
+        }
+
+        auto collide_report = sbp::run_batch(collide);
+        check(collide_report.ok(), "collision batch returns a report");
+        if (collide_report.ok()) {
+            const auto& r = collide_report.value();
+            std::set<std::string> paths;
+            for (const auto& item : r.items) paths.insert(item.output_path);
+            check(paths.size() == collide.materials.size(),
+                  "same-name sets get distinct output paths");
+            bool all_exist = true;
+            for (const auto& path : paths) {
+                if (!fs::exists(path)) all_exist = false;
+            }
+            check(all_exist, "every collision-resolved output exists on disk");
+            check(r.succeeded == collide.materials.size(),
+                  "collisions do not turn into failures");
+            bool warned = false;
+            for (const auto& warning : r.warnings) {
+                if (warning.find("name-collision") != std::string::npos) warned = true;
+            }
+            check(warned, "output-name collisions are reported as warnings");
         }
     }
 

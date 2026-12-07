@@ -237,6 +237,9 @@ sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json --out 
 - **`--spp` 是目标值，实际按网格量化**：1/4/9/16/25/36/49/64，`--json` 里的 `stats.samples` 是真实值（`--spp 8` 实际 9 次）。
 - **`cpu_ms + gpu_ms` 是墙钟总量**（含解码与上传），要看 GPU 计算时间请读 `stats.gpu_ms`。
 - **地面默认关闭**：纯色/透明才是默认产物风格；`--floor` 显式开启（成本约 3 倍）。
+- **扫描深度默认 3 层**：`vendor/category/material/textures/` 这种四层库结构会漏掉最深一层，
+  报告里会有 `depth-truncated` 警告；`--max-depth 6` 一类的值可以放开。深度不够时**不会静默丢数据**。
+- **分辨率后缀大小写不敏感**：`_4K` 与 `_4k` 等价，`-2K` 也一样；不要因为大小写不同就以为是两套命名。
 - **侧车缓存**：首次识别会写 `<set>.pbr.json` 并记录贴图指纹；贴图变了自动重识别（约 0.7 ms → 20 ms 的差别）。加 `--no-cache` 可读而不写，`--refresh` 强制重识别。
 
 ---
@@ -251,10 +254,13 @@ sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
 |------|------|------|
 | `--workers` | `min(hw, 4)` | 每 worker 独立后端实例 |
 | `--max-in-flight` | 2 | 同时准备中的材质数（显存/内存保护）；`0` = 跟随 workers |
+| `--max-depth` | 3 | 内部 detect 的递归深度，`0..64` |
 | `--no-skip` | 关 | 即使目标文件存在也重渲染 |
 | `--stop-on-error` | 关 | 首个失败后停止调度，未开始的任务记为 `Cancelled` |
 
 - 单套失败不影响其余；每次都保证"一套一条结果"，`--json` 里有逐项明细。
+- **同名套图不会互相覆盖**：不同子目录都叫 `wood` 时，输出为 `wood_512x512.png` 与
+  `wood_512x512_7f3b892f.png`，并记一条 `name-collision` 警告。名字不冲突时路径与旧版一致，续跑不受影响。
 - 续跑：目标文件存在且**形态完整**（PNG 会校验签名）才跳过；写盘是"临时文件 + rename"，崩溃不会留下半张图。
 - 实测（Apple M4）：1000 套 512²/16spp、4 worker，**10.4 s（96 图/s）**，峰值 RSS 43 MB；第二次运行 1000/1000 全跳过。
 - 自己压测：`python3 tools/bench_batch.py --sets 1000 --keep`。
@@ -269,7 +275,7 @@ sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
 
 - **EXR**：内置 tinyexr 覆盖 NONE/RLE/ZIP/ZIPS/PIZ/PXR24；DWAA/DWAB 需 OpenEXR（`brew install openexr`，重新配置即可）。
 - **TIFF**：条带/瓦片、NONE/LZW/Deflate/PackBits、8/16-bit、float32、Predictor 2、灰度/RGB/调色板。
-- 不支持：KTX2、CMYK/YCbCr 的 TIFF、JPEG-in-TIFF（会返回明确错误，不会错解码）。
+- 不支持：KTX2（识别阶段以 `not-an-image` 警告跳过）、CMYK/YCbCr 的 TIFF、JPEG-in-TIFF（渲染阶段返回明确错误，不会错解码）。
 
 命名方言是数据而非代码，改 `profiles/*.json` 即生效：
 
@@ -347,13 +353,14 @@ Apple Silicon 上可设 `4` 或 `0`）与贴图分辨率。
 ## 开发与测试
 
 ```bash
-# 全量测试（当前 5 项：smoke / 管线 / 贴图格式 / 批量 / 设置 JSON）
+# 全量测试（当前 6 项：smoke / 管线 / 贴图格式 / 批量 / 设置 JSON / 识别回归）
 ctest --test-dir out/build/macos-release --output-on-failure
 
 # 指定单项
 ./out/build/macos-release/tests/sbp_texture_tests      # TIFF/EXR 解码
-./out/build/macos-release/tests/sbp_batch_tests        # 批量契约
+./out/build/macos-release/tests/sbp_batch_tests        # 批量契约（含同名输出消歧）
 ./out/build/macos-release/tests/sbp_settings_tests     # 预设 JSON
+./out/build/macos-release/tests/sbp_detect_tests       # 识别回归（4K 大小写 / 残干 / 深度）
 
 # GUI 布局回归（离屏渲染 UI 并保存 PNG）
 sbp-gui --capture /tmp/ui.png --frames 150

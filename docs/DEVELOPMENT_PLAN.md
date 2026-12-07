@@ -296,6 +296,26 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 
 约定：返回类型是 pybind11 绑定的 C++ 值类型（`MaterialSet`、`BatchReport`），属性只读；长任务释放 GIL（`py::gil_scoped_release`），异常统一映射为 `RuntimeError` 子类并保留 `ErrorCode`。
 
+#### 9.1.1 版本覆盖与 wheel 形态（2026-12-08 实测结论）
+
+`pyproject.toml` 已声明 `requires-python = ">=3.9"`。PyPI 上"pip 能装、3.9+ 可用"有两种实现，实测差异如下：
+
+| 方案 | wheel tag | 覆盖 | pip 行为 | 实测结论 |
+|------|-----------|------|----------|----------|
+| pybind11 常规（每版本一份） | `cp39-cp39` … `cp314-cp314` | 3.9 / 3.10 / 3.11 / 3.12 / 3.13 / 3.14 | 按本机解释器挑对应 wheel；缺失时回落到 sdist 现场编译 | **可行**，cibuildwheel 一条矩阵即可 |
+| pybind11 + `Py_LIMITED_API`（abi3） | `cp39-abi3` | 3.9+ 单 wheel | 不挑 Python 版本 | **不可行**：pybind11 2.13.6 与 3.1.0 在 `Py_LIMITED_API` 下各报 20 处错误（`Py_buffer` 未声明、`PyTypeObject` 不完整、`PyList_GET_ITEM` 缺失）。两个版本的源码里只有 1 处提及 `Py_LIMITED_API`，即**从未支持** limited API |
+| nanobind `STABLE_ABI`（linked） | `cp312-abi3` | 3.12+ 单 wheel | 不挑 Python 版本 | 可行但下限高：CMake 要求 `Development.SABIModule` 且 `Python_VERSION >= 3.12`；实测 3.13 编出 `sbp_probe.abi3.so`，在 3.13 / 3.14 加载成功，在 3.10 报 `symbol not found: _PyErr_GetRaisedException`。3.10/3.11 需 split 模式（`BACKEND_MODULE`） |
+| 纯 Python + 子进程调 CLI | `py3-none-any` | 全部 | 无 ABI 依赖 | 可行但每张图多 90–130 ms 进程启动；仅在批量（一次调用多处渲染）时才划算 |
+
+决策：走**常规 per-version wheel + sdist 兜底**。理由：
+1. pybind11 不支持 limited API 是硬事实，abi3 路线必须换绑定层（nanobind 或手写 C 扩展），与本项目"公共契约只在 `api.hpp`、GUI/MCP/Python 共用一条实现"的取舍不冲突，但会引入第二次绑定重写；
+2. 6 份 wheel 是行业标准做法，用户侧 `pip install sbp` 无感知；
+3. sdist 兜底保证 3.15 发布当天也能装（需本地 Xcode/CLT）。
+
+平台 tag 由 `CMAKE_OSX_DEPLOYMENT_TARGET=13.0` 决定 → `macosx_13_0_arm64` / `macosx_13_0_x86_64`；Windows 侧为 `win_amd64`。这是 pip 唯一会"挑"的维度，无法规避。
+
+另一条硬约束：wheel 必须带上 OpenEXR 才支持 DWA EXR；若要"零依赖 wheel"，构建时用 `-DSBP_WITH_EXR=OFF`（683 KB、0 个非系统 dylib），DWA 素材退化为 `texture-unreadable` + 凹凸回退。
+
 ### 9.2 MCP（stdio JSON-RPC 2.0）
 
 | 工具 | 入参 | 出参 |
@@ -331,7 +351,8 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 | M2.6 | 完成 | tinyexr + miniz 内置：精简版 683 KB 且 0 个非系统 dylib，常见 ZIP/PIZ EXR 无需 OpenEXR |
 | M2.7 | 完成（macOS） | GUI 编辑器 `sbp-gui`：Dear ImGui + Metal，拖动草稿（640/4spp）/ 松手全质量；套图切换、全部灯光与背景参数、Metal/CPU 切换、PNG/EXR 导出、预设 JSON（复用 `settings_io`）；离屏 `--capture` 可做布局回归 |
 | M3 | 完成（macOS） | 1000 套 @512²/16spp 4 worker：10.4 s（**96 图/s**），1000 条结果齐全，峰值 RSS 43 MB；续跑 1000/1000 跳过；错误隔离与 `--stop-on-error` 的条目完整性有测试；`max_in_flight` 信号量、图片原子写、峰值 RSS 上报 |
-| M4–M6 | 未开始 | 预设暂不启用 PYTHON/MCP 目标（骨架未落地前会让 `cmake --preset` 失败） |
+| M1.1 | 完成（2026-12-08） | 识别加固：分辨率 token 大小写（`_4K` vs `_4k`）不再把一套图拆碎；L2 正则命中同样剥残干；`--max-depth`（0..64）与 `depth-truncated` 警告；`unrecognized-group` 取代静默丢弃；`auto_accept_confidence` / `max_files_per_set` 接线；批量同名输出自动消歧（`name-collision`）。新增 `sbp_detect_tests`（24 项断言），ctest 6 项全绿 |
+| M4–M6 | 未开始 | 预设暂不启用 PYTHON/MCP 目标（骨架未落地前会让 `cmake --preset` 失败）；Python 版本策略见 §9.1.1 |
 
 偏差说明：M2 以 CPU 后端先行，是为了在没有 Vulkan SDK 的环境下先打通"识别→出图→参数调优"的闭环并用真实素材验证着色正确性；GPU 后端仍需按 ADR 0001 接线，验收预算不变。
 

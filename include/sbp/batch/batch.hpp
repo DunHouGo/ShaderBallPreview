@@ -41,6 +41,8 @@ struct BatchItemResult {
 
 struct BatchReport {
     std::vector<BatchItemResult> items;
+    /// Non-fatal issues: output-name collisions resolved with a suffix, etc.
+    std::vector<std::string> warnings;
     std::size_t succeeded = 0;
     std::size_t failed = 0;
     std::size_t skipped = 0;
