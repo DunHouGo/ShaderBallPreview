@@ -70,3 +70,6 @@ desktop.ini
 *.local.json
 .env
 .env.*
+
+# ---- Agent workspace data (local session memory, not source) ----
+.workbuddy/
