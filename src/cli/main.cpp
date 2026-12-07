@@ -2,48 +2,79 @@
 //
 // sbp-cli: command-line front end.
 //
-// M0 scaffold: argument surface and error contract are fixed now so that the
-// integration tests and the MCP server can be written against a stable shape.
-// Command bodies land in M1 (detect) and M2 (render).
+// Commands: detect | render | batch | backends | version
+// Lighting knobs mirror the reference PBR viewer (key azimuth/elevation/intensity,
+// ambient fill) and extend it with an analytic studio environment.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
+#include "nlohmann/json.hpp"
 #include "sbp/api.hpp"
+#include "sbp/render/backend.hpp"
+
+namespace fs = std::filesystem;
+using json = nlohmann::json;
 
 namespace {
 
 constexpr int kExitOk = 0;
 constexpr int kExitUsage = 1;
-constexpr int kExitNotImplemented = 3;
+constexpr int kExitRuntime = 2;
 
 void print_usage() {
     std::printf(
-        "%s %s - lightweight GPU shader-ball preview generator\n"
+        "%s %s - lightweight shader-ball preview generator for PBR texture sets\n"
         "\n"
         "USAGE\n"
-        "  sbp <command> [options]\n"
+        "  sbp <command> [path] [options]\n"
         "\n"
         "COMMANDS\n"
-        "  detect <dir>        Scan a texture library and print/emit .pbr.json sidecars\n"
+        "  detect <dir>        Scan a texture library, write .pbr.json sidecars\n"
         "  render <dir|json>   Render one shader-ball preview\n"
-        "  batch <dir>         Batch render every detected material set\n"
-        "  backends            List usable render backends on this machine\n"
+        "  batch <dir>         Render every detected material set\n"
+        "  backends            List usable render backends\n"
         "  version             Print version and build info\n"
         "\n"
-        "COMMON OPTIONS\n"
-        "  --profile <id>      Restrict detection to a profile (gsg|polygon|polyhaven|fab)\n"
-        "  --refresh           Ignore cached .pbr.json and re-detect\n"
-        "  --out <path>        Output file or directory\n"
-        "  --width  <px>       Preview width  (default 512)\n"
+        "OUTPUT\n"
+        "  --out <path>        Output file or directory (default: renders/)\n"
+        "  --width <px>        Preview width  (default 512)\n"
         "  --height <px>       Preview height (default 512)\n"
-        "  --spp    <n>        Accumulated samples (default 64)\n"
+        "  --spp <n>           Samples per pixel, 1..64 (default 16)\n"
         "  --workers <n>       Batch worker threads (default: min(hw, 4))\n"
+        "  --json              Machine-readable JSON on stdout\n"
+        "  --quiet             Suppress per-set chatter\n"
+        "\n"
+        "LIGHTING (studio rig)\n"
+        "  --key-azimuth <deg>   Key light azimuth, 0 = +X, 90 = +Z (default 40)\n"
+        "  --key-elevation <deg> Key light elevation, -90..90     (default 35)\n"
+        "  --key-intensity <f>   Key light intensity, 0..10       (default 1.5)\n"
+        "  --fill-intensity <f>  Cool fill intensity              (default 0.3)\n"
+        "  --env-intensity <f>   Image-based light multiplier     (default 1.0)\n"
+        "  --env-rotation <deg>  Rotate the environment/lobes     (default 0)\n"
+        "  --tiling <f>          UV repeats across the ball       (default 2)\n"
+        "  --exposure <stops>    Exposure in stops                (default 0)\n"
+        "  --tonemap <name>      aces|agx|reinhard|linear         (default aces)\n"
+        "  --bg <mode>           gradient|solid|transparent       (default gradient)\n"
+        "  --bg-color <hex>      Background colour for solid mode (default 0C0D0F)\n"
+        "  --no-floor            Disable the ground plane\n"
+        "  --normal-strength <f> Normal map strength              (default 1.0)\n"
+        "  --height-strength <f> Displacement bump strength       (default 0.35)\n"
+        "\n"
+        "CAMERA\n"
+        "  --camera-yaw <deg>    Orbit azimuth                      (default 0)\n"
+        "  --camera-pitch <deg>  Orbit elevation                    (default 8)\n"
+        "  --distance <f>        Distance scale                     (default 1.0)\n"
+        "\n"
+        "DETECTION / BACKEND\n"
+        "  --profile <id>      Restrict to one profile (gsg|polyhaven|fab|polygon)\n"
+        "  --refresh           Ignore cached .pbr.json and re-detect\n"
+        "  --no-cache          Do not read or write sidecars\n"
         "  --backend <name>    vulkan|metal|cpu (default: auto, GPU first)\n"
-        "  --json              Print machine-readable JSON on stdout\n"
-        "  --quiet             Suppress progress output\n"
         "  -h, --help          Show this help\n",
         sbp::kProjectName, sbp::kVersion);
 }
@@ -51,14 +82,32 @@ void print_usage() {
 struct Args {
     std::string command;
     std::vector<std::string> positional;
-    std::string profile;
     std::string out;
+    std::string profile;
     std::string backend;
+    std::string tonemap;
+    std::string bg;
+    std::string bg_color;
     int width = 512;
     int height = 512;
-    int spp = 64;
+    int spp = 16;
     int workers = 0;
+    float key_azimuth = 40.0f;
+    float key_elevation = 35.0f;
+    float key_intensity = 1.5f;
+    float fill_intensity = 0.3f;
+    float env_intensity = 1.0f;
+    float env_rotation = 0.0f;
+    float tiling = 2.0f;
+    float exposure = 0.0f;
+    float normal_strength = 1.0f;
+    float height_strength = 0.35f;
+    float camera_yaw = 0.0f;
+    float camera_pitch = 8.0f;
+    float distance = 1.0f;
+    bool floor = true;
     bool refresh = false;
+    bool no_cache = false;
     bool json = false;
     bool quiet = false;
 };
@@ -76,12 +125,18 @@ bool parse_args(int argc, char** argv, Args& args) {
         if (a == "-h" || a == "--help") {
             print_usage();
             std::exit(kExitOk);
-        } else if (a == "--profile") {
-            args.profile = next("--profile");
         } else if (a == "--out") {
             args.out = next("--out");
+        } else if (a == "--profile") {
+            args.profile = next("--profile");
         } else if (a == "--backend") {
             args.backend = next("--backend");
+        } else if (a == "--tonemap") {
+            args.tonemap = next("--tonemap");
+        } else if (a == "--bg") {
+            args.bg = next("--bg");
+        } else if (a == "--bg-color") {
+            args.bg_color = next("--bg-color");
         } else if (a == "--width") {
             args.width = std::stoi(next("--width"));
         } else if (a == "--height") {
@@ -90,8 +145,38 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.spp = std::stoi(next("--spp"));
         } else if (a == "--workers") {
             args.workers = std::stoi(next("--workers"));
+        } else if (a == "--key-azimuth") {
+            args.key_azimuth = std::stof(next("--key-azimuth"));
+        } else if (a == "--key-elevation") {
+            args.key_elevation = std::stof(next("--key-elevation"));
+        } else if (a == "--key-intensity") {
+            args.key_intensity = std::stof(next("--key-intensity"));
+        } else if (a == "--fill-intensity") {
+            args.fill_intensity = std::stof(next("--fill-intensity"));
+        } else if (a == "--env-intensity") {
+            args.env_intensity = std::stof(next("--env-intensity"));
+        } else if (a == "--env-rotation") {
+            args.env_rotation = std::stof(next("--env-rotation"));
+        } else if (a == "--tiling") {
+            args.tiling = std::stof(next("--tiling"));
+        } else if (a == "--exposure") {
+            args.exposure = std::stof(next("--exposure"));
+        } else if (a == "--normal-strength") {
+            args.normal_strength = std::stof(next("--normal-strength"));
+        } else if (a == "--height-strength") {
+            args.height_strength = std::stof(next("--height-strength"));
+        } else if (a == "--camera-yaw") {
+            args.camera_yaw = std::stof(next("--camera-yaw"));
+        } else if (a == "--camera-pitch") {
+            args.camera_pitch = std::stof(next("--camera-pitch"));
+        } else if (a == "--distance") {
+            args.distance = std::stof(next("--distance"));
+        } else if (a == "--no-floor") {
+            args.floor = false;
         } else if (a == "--refresh") {
             args.refresh = true;
+        } else if (a == "--no-cache") {
+            args.no_cache = true;
         } else if (a == "--json") {
             args.json = true;
         } else if (a == "--quiet") {
@@ -100,14 +185,290 @@ bool parse_args(int argc, char** argv, Args& args) {
             std::fprintf(stderr, "error: unknown option '%s'\n", a.c_str());
             return false;
         } else {
-            if (args.command.empty()) {
-                args.command = a;
-            } else {
-                args.positional.push_back(a);
-            }
+            if (args.command.empty()) args.command = a;
+            else args.positional.push_back(a);
         }
     }
     return true;
+}
+
+sbp::DetectOptions detect_options(const Args& args) {
+    sbp::DetectOptions options;
+    if (!args.profile.empty()) options.profile_ids = {args.profile};
+    if (args.refresh) options.cache = sbp::CachePolicy::Refresh;
+    if (args.no_cache) options.cache = sbp::CachePolicy::Disabled;
+    return options;
+}
+
+sbp::RenderSettings render_settings(const Args& args) {
+    sbp::RenderSettings settings;
+    settings.width = static_cast<std::uint32_t>(std::max(args.width, 16));
+    settings.height = static_cast<std::uint32_t>(std::max(args.height, 16));
+    settings.spp = static_cast<std::uint32_t>(std::clamp(args.spp, 1, 64));
+    settings.tiling = args.tiling;
+    settings.exposure = args.exposure;
+    settings.normal_strength = args.normal_strength;
+    settings.height_strength = args.height_strength;
+    settings.camera.yaw_deg = args.camera_yaw;
+    settings.camera.pitch_deg = args.camera_pitch;
+    settings.camera.distance_scale = args.distance;
+    settings.lighting.key_azimuth_deg = args.key_azimuth;
+    settings.lighting.key_elevation_deg = args.key_elevation;
+    settings.lighting.key_intensity = args.key_intensity;
+    settings.lighting.fill_intensity = args.fill_intensity;
+    settings.lighting.env_intensity = args.env_intensity;
+    settings.lighting.env_rotation_deg = args.env_rotation;
+    settings.lighting.ground_plane = args.floor;
+
+    if (args.tonemap == "agx") settings.tonemap = sbp::Tonemap::Agx;
+    else if (args.tonemap == "reinhard") settings.tonemap = sbp::Tonemap::Reinhard;
+    else if (args.tonemap == "linear") settings.tonemap = sbp::Tonemap::Linear;
+    else settings.tonemap = sbp::Tonemap::Aces;
+
+    if (args.bg == "transparent") settings.background = sbp::BgMode::Transparent;
+    else if (args.bg == "solid") settings.background = sbp::BgMode::Solid;
+    else settings.background = sbp::BgMode::Gradient;
+
+    if (!args.bg_color.empty()) {
+        unsigned int rgb = 0;
+        std::sscanf(args.bg_color.c_str(), "%x", &rgb);
+        settings.bg_color[0] = static_cast<float>((rgb >> 16) & 0xFF) / 255.0f;
+        settings.bg_color[1] = static_cast<float>((rgb >> 8) & 0xFF) / 255.0f;
+        settings.bg_color[2] = static_cast<float>(rgb & 0xFF) / 255.0f;
+    }
+    return settings;
+}
+
+sbp::BackendSelection backend_selection(const Args& args, bool& explicit_backend) {
+    sbp::BackendSelection selection;
+    explicit_backend = !args.backend.empty();
+    if (explicit_backend) {
+        selection.preference = {args.backend};
+        selection.allow_cpu_fallback = args.backend == "cpu";
+    }
+    return selection;
+}
+
+json set_to_json(const sbp::MaterialSet& set) {
+    json maps = json::array();
+    for (const auto& binding : set.maps) {
+        maps.push_back({{"role", sbp::to_string(binding.role)},
+                        {"path", binding.relative_path},
+                        {"colorspace", sbp::to_string(binding.colorspace)},
+                        {"confidence", binding.confidence},
+                        {"rule", binding.matched_rule},
+                        {"channel", binding.channel_mask == 0xF ? "RGB"
+                                    : binding.channel_mask == 0x1 ? "R"
+                                    : binding.channel_mask == 0x2 ? "G"
+                                    : binding.channel_mask == 0x4 ? "B"
+                                                                  : "A"}});
+    }
+    return json{{"id", set.id},
+                {"name", set.name},
+                {"source_dir", set.source_dir},
+                {"profile", set.profile_id},
+                {"model", sbp::to_string(set.model)},
+                {"confidence", set.confidence},
+                {"sidecar", set.sidecar_path},
+                {"maps", maps},
+                {"warnings", set.warnings}};
+}
+
+void print_set(const sbp::MaterialSet& set, bool quiet) {
+    std::printf("%s  [%s]  conf=%.2f  %s\n", set.name.c_str(), set.profile_id.c_str(),
+                static_cast<double>(set.confidence), sbp::to_string(set.model));
+    if (quiet) return;
+    for (const auto& binding : set.maps) {
+        std::printf("    %-18s %-46s %-7s %.2f  %s\n", sbp::to_string(binding.role),
+                    binding.relative_path.c_str(), sbp::to_string(binding.colorspace),
+                    static_cast<double>(binding.confidence), binding.matched_rule.c_str());
+    }
+    for (const auto& warning : set.warnings) {
+        std::printf("    ! %s\n", warning.c_str());
+    }
+}
+
+int cmd_detect(const Args& args) {
+    auto report = sbp::detect_folder(args.positional.front(), detect_options(args));
+    if (!report.ok()) {
+        std::fprintf(stderr, "error: %s (%s)\n", report.error().message.c_str(),
+                     report.error().context.c_str());
+        return kExitRuntime;
+    }
+    const auto& value = report.value();
+    if (args.json) {
+        json sets = json::array();
+        for (const auto& set : value.sets) sets.push_back(set_to_json(set));
+        json out{{"sets", sets},
+                 {"stats", {{"files_scanned", value.stats.files_scanned},
+                            {"sets_found", value.stats.sets_found},
+                            {"sidecar_hits", value.stats.sidecar_hits},
+                            {"sidecar_misses", value.stats.sidecar_misses},
+                            {"elapsed_ms", value.stats.elapsed_ms}}},
+                 {"warnings", value.warnings}};
+        std::printf("%s\n", out.dump(2).c_str());
+    } else {
+        for (const auto& set : value.sets) print_set(set, args.quiet);
+        std::printf("\n%d set(s) from %zu file(s); sidecar hits=%zu, %.2f ms\n",
+                    static_cast<int>(value.stats.sets_found), value.stats.files_scanned,
+                    value.stats.sidecar_hits, value.stats.elapsed_ms);
+        for (const auto& warning : value.warnings) {
+            std::fprintf(stderr, "warn: %s\n", warning.c_str());
+        }
+    }
+    return value.sets.empty() ? kExitRuntime : kExitOk;
+}
+
+bool load_material(const Args& args, sbp::MaterialSet& set, std::string& error) {
+    const std::string path = args.positional.front();
+    if (path.size() > 9 && path.compare(path.size() - 9, 9, ".pbr.json") == 0) {
+        auto cached = sbp::read_sidecar(path);
+        if (!cached.ok()) {
+            error = cached.error().message;
+            return false;
+        }
+        set = std::move(cached.value());
+        return true;
+    }
+
+    auto report = sbp::detect_folder(path, detect_options(args));
+    if (!report.ok()) {
+        error = report.error().message;
+        return false;
+    }
+    if (report.value().sets.empty()) {
+        error = "no material set detected in " + path;
+        return false;
+    }
+    set = report.value().sets.front();
+    const std::string dir_name = fs::path(path).filename().string();
+    for (auto& candidate : report.value().sets) {
+        if (candidate.name == dir_name || candidate.source_dir == path) {
+            set = candidate;
+            break;
+        }
+    }
+    return true;
+}
+
+int cmd_render(const Args& args) {
+    sbp::MaterialSet material;
+    std::string error;
+    if (!load_material(args, material, error)) {
+        std::fprintf(stderr, "error: %s\n", error.c_str());
+        return kExitRuntime;
+    }
+
+    sbp::RenderSettings settings = render_settings(args);
+    std::string out_path = args.out;
+    if (out_path.empty()) {
+        std::error_code ec;
+        fs::create_directories("renders", ec);
+        out_path = (fs::path("renders") / (material.name + ".png")).string();
+    } else {
+        std::error_code ec;
+        if (fs::is_directory(out_path, ec) || out_path.back() == '/') {
+            out_path = (fs::path(out_path) / (material.name + ".png")).string();
+        }
+    }
+
+    sbp::PreviewRequest request;
+    request.material = material;
+    request.settings = settings;
+    request.output_path = out_path;
+
+    bool explicit_backend = false;
+    const auto selection = backend_selection(args, explicit_backend);
+    auto result = sbp::render_preview(request, selection);
+    if (!result.ok()) {
+        std::fprintf(stderr, "error: %s (%s)\n", result.error().message.c_str(),
+                     result.error().context.c_str());
+        return kExitRuntime;
+    }
+
+    const auto& stats = result.value().stats;
+    if (args.json) {
+        json out{{"out", out_path},
+                 {"set", set_to_json(material)},
+                 {"stats", {{"backend", stats.backend},
+                            {"device", stats.device_name},
+                            {"cpu_ms", stats.cpu_ms},
+                            {"gpu_ms", stats.gpu_ms},
+                            {"samples", stats.samples_rendered},
+                            {"fell_back", stats.fell_back},
+                            {"fallback_reason", stats.fallback_reason},
+                            {"warnings", stats.warnings}}}};
+        std::printf("%s\n", out.dump(2).c_str());
+    } else {
+        if (!args.quiet) print_set(material, false);
+        std::printf("\nrendered %ux%u @ %u spp in %.1f ms (%s) -> %s\n", settings.width,
+                    settings.height, stats.samples_rendered,
+                    stats.cpu_ms + stats.gpu_ms, stats.backend.c_str(), out_path.c_str());
+        if (stats.fell_back) std::printf("note: %s\n", stats.fallback_reason.c_str());
+        for (const auto& warning : stats.warnings) {
+            std::fprintf(stderr, "warn: %s\n", warning.c_str());
+        }
+    }
+    return kExitOk;
+}
+
+int cmd_batch(const Args& args) {
+    auto report = sbp::detect_folder(args.positional.front(), detect_options(args));
+    if (!report.ok()) {
+        std::fprintf(stderr, "error: %s\n", report.error().message.c_str());
+        return kExitRuntime;
+    }
+    if (report.value().sets.empty()) {
+        std::fprintf(stderr, "error: no material sets detected\n");
+        return kExitRuntime;
+    }
+
+    sbp::BatchSpec spec;
+    spec.materials = report.value().sets;
+    spec.settings = render_settings(args);
+    spec.output_dir = args.out.empty() ? "renders" : args.out;
+    spec.workers = static_cast<std::uint32_t>(std::max(args.workers, 0));
+
+    bool explicit_backend = false;
+    spec.backend = backend_selection(args, explicit_backend);
+
+    sbp::ProgressCallback progress;
+    if (!args.json && !args.quiet) {
+        progress = [](std::size_t done, std::size_t total, const sbp::BatchItemResult& item) {
+            std::printf("[%zu/%zu] %s%s\n", done, total, item.set_name.c_str(),
+                        item.ok ? (item.skipped ? " (skipped)" : "") : " (failed)");
+            std::fflush(stdout);
+        };
+    }
+
+    auto result = sbp::run_batch(spec, progress);
+    if (!result.ok()) {
+        std::fprintf(stderr, "error: %s\n", result.error().message.c_str());
+        return kExitRuntime;
+    }
+    const auto& value = result.value();
+    if (args.json) {
+        json items = json::array();
+        for (const auto& item : value.items) {
+            items.push_back({{"set", item.set_name},
+                             {"out", item.output_path},
+                             {"ok", item.ok},
+                             {"skipped", item.skipped},
+                             {"ms", item.elapsed_ms},
+                             {"error", item.error.ok() ? std::string() : item.error.message}});
+        }
+        json out{{"succeeded", value.succeeded},
+                 {"failed", value.failed},
+                 {"skipped", value.skipped},
+                 {"total_ms", value.total_ms},
+                 {"throughput_per_s", value.throughput_per_s},
+                 {"items", items}};
+        std::printf("%s\n", out.dump(2).c_str());
+    } else {
+        std::printf("\n%zu ok, %zu failed, %zu skipped in %.1f ms (%.2f img/s)\n", value.succeeded,
+                    value.failed, value.skipped, value.total_ms, value.throughput_per_s);
+    }
+    return value.failed == 0 ? kExitOk : kExitRuntime;
 }
 
 }  // namespace
@@ -122,6 +483,7 @@ int main(int argc, char** argv) {
         print_usage();
         return kExitUsage;
     }
+    if (args.quiet) sbp::Logger::set_level(sbp::LogLevel::Error);
 
     if (args.command == "version" || args.command == "--version") {
         const auto info = sbp::version_info();
@@ -137,9 +499,7 @@ int main(int argc, char** argv) {
     }
 
     if (args.command == "backends") {
-        const auto names = sbp::available_backends();
-        for (const auto& n : names) std::printf("%s\n", n.c_str());
-        if (names.empty()) std::printf("cpu\n");
+        for (const auto& name : sbp::available_backends()) std::printf("%s\n", name.c_str());
         return kExitOk;
     }
 
@@ -148,12 +508,9 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: '%s' requires a path argument\n", args.command.c_str());
             return kExitUsage;
         }
-        std::fprintf(stderr,
-                     "note: '%s' is scheduled for milestone %s and is not wired yet.\n"
-                     "      Run 'sbp --help' for the accepted option surface.\n",
-                     args.command.c_str(),
-                     args.command == "detect" ? "M1" : "M2/M3");
-        return kExitNotImplemented;
+        if (args.command == "detect") return cmd_detect(args);
+        if (args.command == "render") return cmd_render(args);
+        return cmd_batch(args);
     }
 
     std::fprintf(stderr, "error: unknown command '%s'\n", args.command.c_str());

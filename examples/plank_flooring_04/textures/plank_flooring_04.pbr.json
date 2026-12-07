@@ -1,0 +1,131 @@
+{
+  "detected_at": "2026-12-07T15:52:54Z",
+  "fingerprints": [
+    {
+      "hash64": "60e56376394b1c13",
+      "mtime_ns": 1780924228000000000,
+      "path": "plank_flooring_04_diff_1k.jpg",
+      "size": 585637
+    },
+    {
+      "hash64": "03241da5a5176dc1",
+      "mtime_ns": 1780924226000000000,
+      "path": "plank_flooring_04_arm_1k.jpg",
+      "size": 780776
+    },
+    {
+      "hash64": "646a1e4b733dcd0f",
+      "mtime_ns": 1780924236000000000,
+      "path": "plank_flooring_04_rough_1k.exr",
+      "size": 803201
+    },
+    {
+      "hash64": "5b082cd8dede0669",
+      "mtime_ns": 1780924234000000000,
+      "path": "plank_flooring_04_nor_gl_1k.exr",
+      "size": 264844
+    },
+    {
+      "hash64": "b0214a084b3b5fdd",
+      "mtime_ns": 1780924230000000000,
+      "path": "plank_flooring_04_disp_1k.png",
+      "size": 1085241
+    },
+    {
+      "hash64": "5d8519c9c96a6edf",
+      "mtime_ns": 1780924226000000000,
+      "path": "plank_flooring_04_ao_1k.jpg",
+      "size": 123125
+    }
+  ],
+  "generator": {
+    "name": "ShaderBallPreview",
+    "version": "0.0.1"
+  },
+  "maps": [
+    {
+      "channel": "RGB",
+      "colorspace": "Srgb",
+      "confidence": 1.0,
+      "evidence": "token:diff",
+      "path": "plank_flooring_04_diff_1k.jpg",
+      "role": "BaseColor",
+      "rule": "alias:diff"
+    },
+    {
+      "channel": "B",
+      "colorspace": "Linear",
+      "confidence": 0.949999988079071,
+      "evidence": "token:arm#4",
+      "path": "plank_flooring_04_arm_1k.jpg",
+      "role": "Metallic",
+      "rule": "alias:arm"
+    },
+    {
+      "channel": "RGB",
+      "colorspace": "Linear",
+      "confidence": 1.0,
+      "evidence": "token:rough",
+      "path": "plank_flooring_04_rough_1k.exr",
+      "role": "Roughness",
+      "rule": "alias:rough"
+    },
+    {
+      "channel": "G",
+      "colorspace": "Linear",
+      "confidence": 0.949999988079071,
+      "evidence": "token:arm#2",
+      "path": "plank_flooring_04_arm_1k.jpg",
+      "role": "Roughness",
+      "rule": "alias:arm"
+    },
+    {
+      "channel": "RGB",
+      "colorspace": "Raw",
+      "confidence": 1.0,
+      "evidence": "token:norgl",
+      "normal_convention": "opengl",
+      "path": "plank_flooring_04_nor_gl_1k.exr",
+      "role": "Normal",
+      "rule": "alias:norgl"
+    },
+    {
+      "channel": "RGB",
+      "colorspace": "Raw",
+      "confidence": 1.0,
+      "evidence": "token:disp",
+      "path": "plank_flooring_04_disp_1k.png",
+      "role": "Height",
+      "rule": "alias:disp"
+    },
+    {
+      "channel": "RGB",
+      "colorspace": "Linear",
+      "confidence": 1.0,
+      "evidence": "token:ao",
+      "path": "plank_flooring_04_ao_1k.jpg",
+      "role": "AmbientOcclusion",
+      "rule": "alias:ao"
+    },
+    {
+      "channel": "R",
+      "colorspace": "Linear",
+      "confidence": 0.949999988079071,
+      "evidence": "token:arm#1",
+      "path": "plank_flooring_04_arm_1k.jpg",
+      "role": "AmbientOcclusion",
+      "rule": "alias:arm"
+    }
+  ],
+  "schema_version": 1,
+  "set": {
+    "confidence": 1.0,
+    "id": "7b848c6fdeefd772",
+    "model": "MetallicRoughness",
+    "name": "plank_flooring_04",
+    "profile": "polyhaven",
+    "required_coverage": 1.0,
+    "source_dir": "."
+  },
+  "warnings": []
+}

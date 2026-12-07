@@ -21,29 +21,40 @@ struct ImageBuffer {
 };
 
 enum class Tonemap : std::uint8_t { Aces = 0, Agx, Reinhard, Linear };
+enum class BgMode : std::uint8_t { Transparent = 0, Gradient, Solid };
 
 struct CameraSettings {
     float yaw_deg = 0.0f;
-    float pitch_deg = 8.0f;
+    float pitch_deg = 9.0f;
     float distance_scale = 1.0f;      // 1.0 = framing preset for the shader ball
     float fov_y_deg = 32.0f;
 };
 
+/// Studio lighting parameters. Defaults mirror the reference PBR viewer
+/// (key light azimuth/elevation + intensity, ambient fill, exposure) while
+/// adding an analytic environment for specular reflections.
 struct LightingSettings {
-    std::string envmap_path;          // empty = bundled neutral studio HDRI
-    float env_intensity = 1.0f;
-    float key_light_intensity = 3.0f; // analytic key light on top of IBL
-    float rotation_deg = 0.0f;        // envmap rotation
-    bool ground_plane = true;
+    std::string envmap_path;          // empty = built-in analytic studio environment
+    float env_intensity = 1.0f;       // image-based light multiplier
+    float env_rotation_deg = 0.0f;    // rotate the environment (and its lobes) around Y
+    float key_intensity = 1.5f;       // key light multiplier, 0 disables it
+    float key_azimuth_deg = 40.0f;    // 0 = +X, 90 = +Z (degrees, CCW seen from above)
+    float key_elevation_deg = 35.0f;  // -90 .. 90
+    float fill_intensity = 0.3f;      // cool fill from the opposite side
+    bool ground_plane = true;         // infinite floor at y = -1 with contact shadow
 };
 
 struct RenderSettings {
     std::uint32_t width = 512;
     std::uint32_t height = 512;
-    std::uint32_t spp = 64;           // progressive accumulation target
-    std::uint32_t max_gpu_samples = 0;  // 0 = let backend choose
+    std::uint32_t spp = 16;           // supersampling samples per pixel (1..64)
     Tonemap tonemap = Tonemap::Aces;
     float exposure = 0.0f;            // in stops
+    float tiling = 2.0f;              // UV repeat count over the sphere
+    float normal_strength = 1.0f;     // normal map intensity (0 disables)
+    float height_strength = 0.35f;    // displacement-as-bump intensity
+    BgMode background = BgMode::Gradient;
+    float bg_color[3] = {0.05f, 0.05f, 0.06f};
     CameraSettings camera;
     LightingSettings lighting;
     bool wireframe_overlay = false;   // debug aid: UV / normal visualization
@@ -58,6 +69,7 @@ struct RenderStats {
     std::uint32_t samples_rendered = 0;
     bool fell_back = false;           // true when GPU init failed and CPU ran
     std::string fallback_reason;
+    std::vector<std::string> warnings;  // unreadable maps, substituted channels, ...
 };
 
 struct PreviewRequest {

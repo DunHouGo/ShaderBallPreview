@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT
+//
+// End-to-end pipeline test: profiles -> detection -> sidecar roundtrip ->
+// CPU render determinism. Uses the checked-in example set, so it also guards
+// the real-world Poly Haven naming path.
+
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <string>
+
+#include "sbp/api.hpp"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool condition, const std::string& what) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL: %s\n", what.c_str());
+        ++g_failures;
+    } else {
+        std::printf("ok   : %s\n", what.c_str());
+    }
+}
+
+}  // namespace
+
+int main() {
+    // ---- profiles
+    auto profiles = sbp::builtin_profiles();
+    check(profiles.ok(), "builtin profiles load");
+    if (!profiles.ok()) return 1;
+    check(profiles.value().size() >= 5, "at least five profiles are available");
+
+    // ---- detection on the example set (no cache writes: keeps the tree clean)
+    sbp::DetectOptions options;
+    options.cache = sbp::CachePolicy::Disabled;
+    const fs::path example = fs::path(SBP_REPO_DIR) / "examples" / "plank_flooring_04";
+
+    auto report = sbp::detect_folder(example.string(), options);
+    check(report.ok(), "detect_folder succeeds on examples/plank_flooring_04");
+    if (!report.ok()) return 1;
+    check(report.value().sets.size() == 1, "exactly one material set is detected");
+
+    const sbp::MaterialSet& set = report.value().sets.front();
+    check(set.name == "plank_flooring_04", "set name strips map + resolution tokens");
+    check(set.profile_id == "polyhaven", "profile attributed to polyhaven");
+    check(set.confidence >= 0.85f, "set confidence is above the auto-accept threshold");
+    check(set.find(sbp::TextureRole::BaseColor) != nullptr, "BaseColor bound");
+    check(set.find(sbp::TextureRole::Normal) != nullptr, "Normal bound");
+    check(set.find(sbp::TextureRole::Roughness) != nullptr, "Roughness bound (packed or dedicated)");
+    check(set.find(sbp::TextureRole::Height) != nullptr, "Height bound");
+    check(set.maps.size() >= 6, "at least six bindings including expanded packed channels");
+
+    // Packed ARM must expand into AO / Roughness / Metallic on distinct channels.
+    int packed_bindings = 0;
+    for (const auto& binding : set.maps) {
+        if (binding.channel_mask != 0xF) ++packed_bindings;
+    }
+    check(packed_bindings >= 3, "ARM map expands into three channel bindings");
+
+    // ---- sidecar roundtrip
+    const fs::path tmp = fs::temp_directory_path() / "sbp_pipeline_test";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp, ec);
+
+    sbp::MaterialSet copy = set;
+    copy.name = "roundtrip";
+    // Keep source_dir: the sidecar records paths relative to it, exactly as a
+    // sidecar that is later moved or regenerated would.
+    const fs::path sidecar = tmp / "roundtrip.pbr.json";
+
+    auto written = sbp::write_sidecar_to(copy, sidecar);
+    check(written.ok(), "sidecar write succeeds");
+    check(fs::exists(sidecar), "sidecar file exists");
+
+    auto read_back = sbp::read_sidecar(sidecar);
+    check(read_back.ok(), "sidecar read succeeds");
+    if (read_back.ok()) {
+        check(read_back.value().name == "roundtrip", "sidecar keeps the set name");
+        check(read_back.value().maps.size() == set.maps.size(), "sidecar keeps every binding");
+        check(!read_back.value().fingerprints.empty(), "sidecar stores fingerprints");
+        auto fresh = sbp::sidecar_is_fresh(read_back.value());
+        check(fresh.ok() && fresh.value(), "sidecar fingerprints match the textures");
+    }
+
+    // ---- render determinism on the CPU backend
+    sbp::BackendSelection selection;
+    selection.preference = {"cpu"};
+    auto backend = sbp::create_backend(selection);
+    check(backend.ok(), "CPU backend instantiates");
+    if (backend.ok()) {
+        sbp::RenderSettings settings;
+        settings.width = 64;
+        settings.height = 64;
+        settings.spp = 4;
+        settings.lighting.ground_plane = false;
+
+        auto prepared = backend.value()->prepare(set, settings);
+        check(prepared.ok(), "material prepares on the CPU backend");
+
+        auto first = backend.value()->render(settings);
+        auto second = backend.value()->render(settings);
+        check(first.ok() && second.ok(), "two renders succeed");
+        if (first.ok() && second.ok()) {
+            check(first.value().image.width == 64 && first.value().image.height == 64,
+                  "render target honours the requested size");
+            check(first.value().image.pixels == second.value().image.pixels,
+                  "renders are bit-exact for identical inputs");
+            bool has_non_background = false;
+            for (std::size_t i = 0; i < first.value().image.pixels.size(); i += 4) {
+                if (first.value().image.pixels[i] > 40) {
+                    has_non_background = true;
+                    break;
+                }
+            }
+            check(has_non_background, "image contains shaded geometry");
+        }
+    }
+
+    if (g_failures == 0) {
+        std::printf("\nall pipeline checks passed\n");
+        return 0;
+    }
+    std::fprintf(stderr, "\n%d check(s) failed\n", g_failures);
+    return 1;
+}

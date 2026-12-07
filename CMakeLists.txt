@@ -44,18 +44,35 @@ endif()
 message(STATUS "${PROJECT_NAME}: git sha = ${SBP_GIT_SHA}")
 
 # ---------------------------------------------------------------- core library
-# M0 scope: headers + version/registry stubs only. Modules are added per
-# milestone so that the shared library never carries dead code paths.
+find_package(Threads REQUIRED)
+
 add_library(sbp_core STATIC
+    src/core/api.cpp
+    src/core/log.cpp
     src/core/version.cpp
+    src/pbr/detector.cpp
+    src/pbr/material.cpp
+    src/pbr/profile.cpp
+    src/pbr/serializer.cpp
     src/render/backend_registry.cpp
+    src/render/cpu_backend.cpp
+    src/render/image_io.cpp
+    src/batch/batch.cpp
 )
 
 target_include_directories(sbp_core
     PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-           $<INSTALL_INTERFACE:include>)
+           $<INSTALL_INTERFACE:include>
+    PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
 
-target_compile_definitions(sbp_core PUBLIC SBP_GIT_SHA="${SBP_GIT_SHA}")
+# Vendored single-header libraries: SYSTEM so their warnings never gate our build.
+target_include_directories(sbp_core SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)
+
+target_compile_definitions(sbp_core
+    PUBLIC SBP_GIT_SHA="${SBP_GIT_SHA}"
+    PRIVATE SBP_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
+
+target_link_libraries(sbp_core PUBLIC Threads::Threads)
 
 if(MSVC)
     target_compile_options(sbp_core PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
@@ -76,6 +93,7 @@ endif()
 # ---------------------------------------------------------------- CLI
 if(SBP_BUILD_CLI)
     add_executable(sbp src/cli/main.cpp)
+    target_include_directories(sbp PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
     target_link_libraries(sbp PRIVATE sbp_core)
     set_target_properties(sbp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()

@@ -37,7 +37,11 @@ int main() {
 
     const sbp::BackendSelection sel;
     const auto backend = sbp::create_backend(sel);
-    check(!backend.ok(), "M0 build has no render backend yet (expected)");
+    check(backend.ok(), "a render backend is instantiable (GPU-first, CPU fallback)");
+    if (backend.ok()) {
+        check(std::string(backend.value()->name()) == "cpu",
+              "CPU backend is selected when no GPU backend is compiled in");
+    }
 
     const auto names = sbp::available_backends();
     check(!names.empty(), "backends list is never empty");

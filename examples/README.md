@@ -1,0 +1,117 @@
+# 示例：plank_flooring_04
+
+一套真实的 Poly Haven 木地板贴图（1K，CC0 授权），用于验证「命名识别 → 材质球预览」的完整链路。
+
+```
+examples/plank_flooring_04/
+├── textures/
+│   ├── plank_flooring_04_diff_1k.jpg    # BaseColor (sRGB)
+│   ├── plank_flooring_04_nor_gl_1k.exr  # Normal (OpenGL, 16-bit)
+│   ├── plank_flooring_04_rough_1k.exr   # Roughness (16-bit)
+│   ├── plank_flooring_04_arm_1k.jpg     # 打包图: R=AO, G=Roughness, B=Metallic
+│   ├── plank_flooring_04_ao_1k.jpg      # AO
+│   ├── plank_flooring_04_disp_1k.png    # Height (16-bit)
+│   └── plank_flooring_04.pbr.json       # 识别结果（侧车，随仓库提交）
+├── plank_flooring_04_1k.gltf            # 原始资产附带，识别器会忽略
+└── plank_flooring_04.bin
+```
+
+## 1. 识别
+
+```bash
+sbp detect examples/plank_flooring_04
+```
+
+预期输出：
+
+```
+plank_flooring_04  [polyhaven]  conf=1.00  MetallicRoughness
+    BaseColor          plank_flooring_04_diff_1k.jpg   Srgb    1.00  alias:diff
+    Metallic           plank_flooring_04_arm_1k.jpg    Linear  0.95  alias:arm
+    Roughness          plank_flooring_04_rough_1k.exr  Linear  1.00  alias:rough
+    Roughness          plank_flooring_04_arm_1k.jpg    Linear  0.95  alias:arm
+    Normal             plank_flooring_04_nor_gl_1k.exr Raw     1.00  alias:norgl
+    Height             plank_flooring_04_disp_1k.png   Raw     1.00  alias:disp
+    AmbientOcclusion   plank_flooring_04_ao_1k.jpg     Linear  1.00  alias:ao
+    AmbientOcclusion   plank_flooring_04_arm_1k.jpg    Linear  0.95  alias:arm
+
+1 set(s) from 6 file(s); sidecar hits=0, 20.04 ms
+```
+
+说明：
+
+- 分辨率 token（`1k`）在匹配前已被剥离，因此 `diff_1k` 与 `diff_4k` 会归入同一套，不会裂成两套。
+- `arm` 命中打包图规则，展开为 AO / Roughness / Metallic 三条通道绑定（R/G/B）。
+- 同一角色同时存在专用图与打包图时，专用图排在前（`rough.exr` 优先于 `arm.G`），渲染器按顺序取第一个可读的贴图。
+- 第一次运行写出 `textures/plank_flooring_04.pbr.json`；再次运行命中侧车，耗时从约 20 ms 降到约 0.7 ms。
+
+## 2. 渲染
+
+```bash
+# 默认影棚布光
+sbp render examples/plank_flooring_04 --out examples/out/default.png --spp 24
+
+# 直接渲染已识别的 JSON 配置，跳过重新识别
+sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json \
+    --out examples/out/from_config.png
+```
+
+输出尺寸默认 512×512、每像素 16 次超采样。渲染 512²/24spp 在 M2 Pro 上约 170 ms（CPU 后端）。
+
+## 3. 灯光 / 环境参数
+
+| 参数 | 默认 | 作用 |
+|------|------|------|
+| `--key-azimuth` | 40 | 主光方位角（度，0=+X，90=+Z） |
+| `--key-elevation` | 35 | 主光仰角（度，-90..90） |
+| `--key-intensity` | 1.5 | 主光强度（对应参考查看器的 lightIntensity，0..10） |
+| `--fill-intensity` | 0.3 | 冷色补光强度（对应 ambientIntensity，0..2） |
+| `--env-intensity` | 1.0 | 环境光（软箱）整体倍率 |
+| `--env-rotation` | 0 | 环境与软箱绕 Y 轴旋转（度） |
+| `--tiling` | 2 | UV 重复次数（参考查看器的 1x/2x/4x/8x） |
+| `--exposure` | 0 | 曝光（档） |
+| `--tonemap` | aces | aces / agx / reinhard / linear |
+| `--bg` | gradient | gradient / solid / transparent |
+| `--no-floor` | 关 | 去掉地面，仅保留材质球 |
+| `--camera-yaw` / `--camera-pitch` / `--distance` | 0 / 9 / 1.0 | 相机环绕与取景 |
+
+三种典型布光（`run_plank_flooring.sh` 会全部生成）：
+
+```bash
+# 低照度：压暗主光、抬高曝光，看暗部材质表现
+sbp render examples/plank_flooring_04 --out examples/out/lowkey.png \
+    --key-intensity 0.15 --fill-intensity 0.05 --env-intensity 0.15 --exposure 1.2
+
+# 硬侧光：主光压低、强度拉高，检查法线与置换细节
+sbp render examples/plank_flooring_04 --out examples/out/hardlight.png \
+    --key-azimuth 120 --key-elevation 12 --key-intensity 4.5 \
+    --fill-intensity 0.05 --env-intensity 0.25 --tiling 1
+
+# 透明背景 + 无地面：用于合成到文档/网页
+sbp render examples/plank_flooring_04 --out examples/out/nobg.png \
+    --bg transparent --no-floor
+```
+
+## 4. 批量
+
+```bash
+# 扫描整个素材库并批量出图（每套一张，失败不中断）
+sbp batch examples --out examples/out/batch --width 512 --spp 16 --workers 4
+
+# 机器可读报告
+sbp batch examples --out examples/out/batch --json
+```
+
+## 5. 已知限制（本示例相关）
+
+1. **EXR 暂不解码**：`nor_gl_1k.exr` 与 `rough_1k.exr` 使用 DWA 压缩，当前构建只内置 PNG/JPG 解码器（stb_image）。识别结果会正确记录这两张贴图，但渲染时会回退：
+   - Roughness ← `arm_1k.jpg` 的 G 通道
+   - Normal ← 由 `disp_1k.png`（16-bit）做凹凸推导
+   
+   控制台会给出 `texture-unreadable` 与 `normal-map-missing` 警告。接入 EXR 读取器（tinyexr + DWA，或 OpenEXR 可选依赖）在 M2.1。
+2. **CPU 后端**：GPU 后端（Vulkan/MoltenVK）尚未接线，当前自动降级到 CPU，`--json` 中 `fell_back=true` 并给出原因。渲染质量不受影响（同一套解析式着色），延迟高于 GPU 预算。
+3. **法线约定**：`nor_gl` → `opengl`；若换成 `nor_dx`，侧车会记录 `directx`，渲染前自动翻转绿通道。
+
+## 6. 素材来源
+
+Poly Haven — `plank_flooring_04`（CC0）。仅用于功能验证与视觉回归，可自由分发。

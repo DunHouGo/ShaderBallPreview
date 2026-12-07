@@ -58,6 +58,15 @@ struct MapBinding {
     std::uint32_t channel_mask = 0xF;  // packed maps: 1=R 2=G 4=B 8=A
 };
 
+/// Fast content fingerprint used to decide whether a sidecar is still valid.
+/// Not cryptographic: size + mtime + FNV-1a over sampled blocks.
+struct TextureFingerprint {
+    std::string relative_path;
+    std::uint64_t size = 0;
+    std::int64_t mtime_ns = 0;
+    std::uint64_t hash64 = 0;
+};
+
 /// All texture bindings that belong to one material.
 struct MaterialSet {
     std::string id;              // stable hash of set root + basename
@@ -70,6 +79,7 @@ struct MaterialSet {
     float confidence = 0.0f;             // aggregate set confidence
     std::string sidecar_path;            // <name>.pbr.json when cached
     std::int64_t detected_at_epoch = 0;
+    std::vector<TextureFingerprint> fingerprints;
 
     [[nodiscard]] const MapBinding* find(TextureRole role) const {
         for (const auto& m : maps) {
