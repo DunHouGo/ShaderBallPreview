@@ -93,9 +93,10 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
             ScopedTimer item_timer;
 
             if (backend.ok()) {
-                const std::string file = format_name(spec_.filename_pattern, material,
-                                                     spec_.settings) +
-                                         extension_for(spec_.format);
+                std::string file = format_name(spec_.filename_pattern, material,
+                                               spec_.settings);
+                // The pattern may already carry an extension; never double it up.
+                if (!fs::path(file).has_extension()) file += extension_for(spec_.format);
                 const fs::path out_path = fs::path(spec_.output_dir) / file;
                 item.output_path = out_path.string();
 
@@ -154,10 +155,10 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
     for (auto& thread : pool) thread.join();
 
     report.total_ms = total_timer.elapsed_ms();
-    const std::size_t produced = report.succeeded + report.skipped;
+    // Throughput counts only freshly rendered images: skipped entries did no work.
     report.throughput_per_s =
         report.total_ms > 0.0
-            ? static_cast<double>(produced) / (report.total_ms / 1000.0)
+            ? static_cast<double>(report.succeeded) / (report.total_ms / 1000.0)
             : 0.0;
     return report;
 }
