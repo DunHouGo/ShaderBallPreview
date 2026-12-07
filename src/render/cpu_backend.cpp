@@ -436,14 +436,18 @@ public:
                 nx *= settings.normal_strength;
                 ny *= settings.normal_strength;
                 n_shade = normalize(surface.t * nx + surface.b * ny + n * std::max(nz, 0.05f));
-            } else if (mat.height.valid() && settings.height_strength > 0.0f) {
+            }
+            // Displacement adds the large-scale relief (plank gaps) that a
+            // tangent-space normal map alone does not carry; it is applied on top
+            // of the normal-mapped result rather than replacing it.
+            if (mat.height.valid() && settings.height_strength > 0.0f) {
                 const float inv_w = 1.0f / static_cast<float>(mat.height.tex->width);
                 const float inv_h = 1.0f / static_cast<float>(mat.height.tex->height);
                 const float h0 = slot_scalar(mat.height, u, v, 0.5f);
                 const float hu = slot_scalar(mat.height, u + inv_w * tiling, v, h0);
                 const float hv = slot_scalar(mat.height, u, v + inv_h * tiling, h0);
                 const float strength = settings.height_strength * 6.0f;
-                n_shade = normalize(n - surface.t * ((hu - h0) * strength) -
+                n_shade = normalize(n_shade - surface.t * ((hu - h0) * strength) -
                                     surface.b * ((hv - h0) * strength));
             }
 

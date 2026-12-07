@@ -8,10 +8,11 @@
 #include <vector>
 
 #define STB_IMAGE_IMPLEMENTATION
-#define STBI_NO_HDR
-#define STBI_NO_PIC
-#define STBI_NO_PNM
 #include "stb_image.h"
+
+#if defined(SBP_HAVE_OPENEXR)
+#include "exr_io.hpp"
+#endif
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -47,13 +48,68 @@ std::string extension_of(const std::string& path) {
 
 bool Texture2D::load(const std::string& path, ColorSpace colorspace, std::string& error) {
     const std::string ext = extension_of(path);
+
     if (ext == ".exr") {
-        error = "EXR decoding is not available in this build (DWA compression); "
-                "use PNG/JPG maps or install the EXR reader (M2.1)";
+#if defined(SBP_HAVE_OPENEXR)
+        std::string exr_error;
+        if (sbp::detail::load_exr_texture(path, *this, exr_error)) return true;
+        error = exr_error;
+        return false;
+#else
+        error = "EXR decoding is disabled in this build; rebuild with OpenEXR "
+                "(see docs/USAGE.md) or convert the map to PNG/JPG";
+        return false;
+#endif
+    }
+
+    if (ext == ".tif" || ext == ".tiff") {
+        error = "TIFF is not supported by the built-in decoder; convert to PNG or EXR";
         return false;
     }
-    if (ext == ".tga" || ext == ".tif" || ext == ".tiff" || ext == ".hdr") {
-        error = "unsupported texture format " + ext + " (PNG/JPG supported)";
+
+    if (ext == ".hdr") {
+        int w = 0;
+        int h = 0;
+        int channels = 0;
+        float* pixels = stbi_loadf(path.c_str(), &w, &h, &channels, 0);
+        if (pixels == nullptr) {
+            error = std::string("stbi_loadf failed: ") + stbi_failure_reason();
+            return false;
+        }
+        if (w <= 0 || h <= 0 || channels < 1) {
+            stbi_image_free(pixels);
+            error = "decoded image has invalid dimensions";
+            return false;
+        }
+        width = w;
+        height = h;
+        source_channels = channels;
+        bit_depth = 32;
+        // Radiance HDR is already linear: no colour transform is applied.
+        data.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, 0.0f);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const std::size_t src = (static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                                         static_cast<std::size_t>(x)) *
+                                        static_cast<std::size_t>(channels);
+                const std::size_t dst = (static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                                         static_cast<std::size_t>(x)) *
+                                        4u;
+                const float r = pixels[src];
+                data[dst + 0] = r;
+                data[dst + 1] = channels > 1 ? pixels[src + 1] : r;
+                data[dst + 2] = channels > 2 ? pixels[src + 2] : r;
+                data[dst + 3] = 1.0f;
+            }
+        }
+        stbi_image_free(pixels);
+        return true;
+    }
+
+    const bool known = ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
+                       ext == ".tga" || ext == ".psd" || ext == ".gif";
+    if (!known) {
+        error = "unsupported texture format '" + ext + "' (PNG/JPG/BMP/TGA/PSD/GIF/EXR/HDR)";
         return false;
     }
 

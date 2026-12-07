@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "sbp/api.hpp"
 
@@ -16,6 +17,13 @@ namespace fs = std::filesystem;
 namespace {
 
 int g_failures = 0;
+
+bool resolved_has_bump_fallback(const std::vector<std::string>& warnings) {
+    for (const auto& warning : warnings) {
+        if (warning.find("normal-map-missing") != std::string::npos) return true;
+    }
+    return false;
+}
 
 void check(bool condition, const std::string& what) {
     if (!condition) {
@@ -111,6 +119,18 @@ int main() {
                   "render target honours the requested size");
             check(first.value().image.pixels == second.value().image.pixels,
                   "renders are bit-exact for identical inputs");
+#if defined(SBP_HAVE_OPENEXR)
+            // With OpenEXR linked, the EXR normal/roughness maps must decode:
+            // no "texture-unreadable" warnings for this set.
+            bool unreadable = false;
+            for (const auto& warning : first.value().stats.warnings) {
+                if (warning.find("texture-unreadable") != std::string::npos) unreadable = true;
+            }
+            check(!unreadable, "EXR maps decode when built with OpenEXR");
+            check(!resolved_has_bump_fallback(first.value().stats.warnings),
+                  "no displacement-bump fallback is needed for normals");
+#endif
+
             bool has_non_background = false;
             for (std::size_t i = 0; i < first.value().image.pixels.size(); i += 4) {
                 if (first.value().image.pixels[i] > 40) {

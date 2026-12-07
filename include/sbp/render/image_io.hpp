@@ -12,6 +12,10 @@ namespace sbp {
 
 /// CPU-side RGBA float texture. Data is converted to linear (or left raw for
 /// data maps) at load time, so the shading loop never repeats the colour decode.
+///
+/// Decoder coverage: PNG (8/16-bit), JPEG, BMP, TGA, PSD, GIF via stb_image;
+/// Radiance HDR via stbi_loadf; EXR (any compression incl. DWAA/DWAB, scanline
+/// or tiled, RGB(A) or luminance) when built with OpenEXR (SBP_WITH_EXR).
 struct Texture2D {
     int width = 0;
     int height = 0;
