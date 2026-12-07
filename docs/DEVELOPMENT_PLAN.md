@@ -310,11 +310,12 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 |--------|------|------|
 | M0 | 完成 | 两平台构建配置、CI、API 契约、CTest 通过 |
 | M1 | 完成 | `sbp detect` 在 `examples/plank_flooring_04`（Poly Haven 1K）上识别 8 条绑定，profile=polyhaven，conf=1.00；侧车命中 0.68 ms/套（冷 20 ms/套） |
-| M2 | 部分 | **Metal GPU 后端完成**（Apple M4：512²/16spp 24–33 ms，1024²/32spp 155 ms）；CPU 后端保留为参考（512²/16spp ≈110 ms，1024²/32spp 919 ms）；与 CPU 一致性 PSNR 58.7–67 dB；Vulkan 未接线 |
+| M2 | 部分 | **Metal GPU 后端完成**（Apple M4：纯色背景 512²/16spp **5.8 ms**，含影棚地面 17.8 ms，1024²/32spp 105 ms）；CPU 参考实现 512²/16spp 56 ms；与 CPU 一致性 PSNR 56–67 dB；Vulkan 未接线 |
 | M2.1 | 完成 | 可选 OpenEXR 接入（SBP_WITH_EXR），支持 DWAA/DWAB、tiled、Y 通道；示例 `nor_gl` / `rough` 直接参与着色；无 OpenEXR 时保留回退路径 |
 | M3 | 部分 | `sbp batch` 可用（worker 池、跳过已存在、JSON 报告）；1000 套规模未压测 |
 | M2.2 | 部分 | 图片格式：PNG/JPG/BMP/TGA/PSD/GIF/HDR/EXR 可读；TIFF 未覆盖 |
 | M2.3 | 部分 | Metal 着色器运行时编译（无需离线工具链），详见 ADR 0002；Vulkan 待接线 |
+| M2.4 | 完成 | 背景模式：纯色（按 sRGB 精确输出）/ 透明 alpha / 渐变，显示空间合成；地面改为 `--floor` 显式开启；背景快速路径与半精度纹理优化 |
 | M4–M6 | 未开始 | — |
 
 偏差说明：M2 以 CPU 后端先行，是为了在没有 Vulkan SDK 的环境下先打通"识别→出图→参数调优"的闭环并用真实素材验证着色正确性；GPU 后端仍需按 ADR 0001 接线，验收预算不变。

@@ -4,13 +4,15 @@
 
 C++23 实现，覆盖 Windows 与 macOS；提供 CLI，规划中提供 Python 绑定与 MCP 接口。
 
-![plank_flooring_04 预览](docs/images/plank_flooring_04_preview.png)
+| 纯色背景（默认） | 影棚地面（`--bg gradient --floor`） |
+|---|---|
+| ![纯色背景](docs/images/plank_flooring_04_preview.png) | ![影棚](docs/images/plank_flooring_04_studio.png) |
 
 ---
 
 ## 状态
 
-**M2 进行中**：识别、侧车缓存、单图/批量渲染、灯光控制均已可用。渲染默认走 **Metal GPU 后端**（Apple Silicon 实测 512²/16spp ≈ 25–33 ms），无 GPU 或非 macOS 时自动降级 CPU；Vulkan/MoltenVK 后端待接线。
+**M2 进行中**：识别、侧车缓存、单图/批量渲染、灯光与背景控制均已可用。渲染默认走 **Metal GPU 后端**，纯色背景 512²/16spp 实测 **≈ 6 ms**（含影棚地面 18 ms）；无 GPU 或非 macOS 时自动降级 CPU。Vulkan/MoltenVK 后端待接线。
 
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
@@ -63,12 +65,20 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify 
 # 1. 识别（首次运行写出侧车，约 20 ms；再次运行命中缓存，约 0.7 ms）
 sbp detect examples/plank_flooring_04
 
-# 2. 渲染默认影棚布光（自动选 GPU：macOS 走 Metal，其余走 CPU）
-sbp render examples/plank_flooring_04 --out renders/plank.png --width 512 --spp 24
+# 2. 默认：纯色背景 + 无地面（材质目录/缩略图风格）
+sbp render examples/plank_flooring_04 --out renders/plank.png --width 512 --spp 16
 
-# 2b. 显式指定后端（CPU 可作为像素级参考）
+# 2b. 透明背景 PNG（alpha 通道，自动关闭地面）
+sbp render examples/plank_flooring_04 --out renders/plank_alpha.png --bg transparent
+
+# 2c. 指定背景色（按 sRGB 十六进制精确输出，不受曝光/色调映射影响）
+sbp render examples/plank_flooring_04 --out renders/plank_white.png --bg-color F2F2F2
+
+# 2d. 影棚风格：渐变背景 + 地面接触阴影
+sbp render examples/plank_flooring_04 --out renders/plank_studio.png --bg gradient --floor
+
+# 2e. 显式指定后端（CPU 可作为像素级参考）
 sbp render examples/plank_flooring_04 --out renders/plank_cpu.png --backend cpu
-sbp backends                       # metal / cpu
 
 # 3. 调整灯光：主光方位/仰角/强度、补光、环境旋转、曝光
 sbp render examples/plank_flooring_04 --out renders/key2.png \
@@ -133,6 +143,7 @@ docs/            开发计划、使用手册、识别规范、基准方案、ADR
 ## 已知限制
 
 1. **Vulkan 后端未接线**：macOS 已由 Metal 覆盖（默认路径）；Windows 目前只有 CPU 后端，Vulkan 计划见 ADR 0001。显式 `--backend vulkan` 会返回 `GpuUnavailable`。
+2. **地面默认关闭**：纯色/透明背景才是产出默认值；`--floor` 显式开启影棚地面与接触阴影（成本约 3 倍，见 `docs/USAGE.md` 性能表）。
 2. **预览而非最终质量**：解析式单次散射着色（GGX 直射 + 程序化影棚 IBL），不是路径追踪；用于快速看材质，不用于出大图。
 3. **法线与置换叠加**：法线图提供细部纹理方向，置换图提供大尺度沟槽；两者同时生效（`--normal-strength` / `--height-strength` 可分别关闭）。
 

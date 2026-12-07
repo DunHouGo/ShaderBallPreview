@@ -45,18 +45,28 @@ plank_flooring_04  [polyhaven]  conf=1.00  MetallicRoughness
 - 同一角色同时存在专用图与打包图时，专用图排在前（`rough.exr` 优先于 `arm.G`），渲染器按顺序取第一个可读的贴图。
 - 第一次运行写出 `textures/plank_flooring_04.pbr.json`；再次运行命中侧车，耗时从约 20 ms 降到约 0.7 ms。
 
-## 2. 渲染
+## 2. 渲染与背景
 
 ```bash
-# 默认影棚布光
-sbp render examples/plank_flooring_04 --out examples/out/default.png --spp 24
+# 默认：纯色背景（#17191D）+ 无地面，适合材质目录/缩略图
+sbp render examples/plank_flooring_04 --out examples/out/default.png --spp 16
+
+# 透明背景（alpha PNG，自动关闭地面）
+sbp render examples/plank_flooring_04 --out examples/out/transparent.png --bg transparent
+
+# 白色纯色背景（十六进制值精确输出）
+sbp render examples/plank_flooring_04 --out examples/out/white.png --bg-color F2F2F2
+
+# 影棚风格：渐变背景 + 地面接触阴影
+sbp render examples/plank_flooring_04 --out examples/out/studio.png --bg gradient --floor
 
 # 直接渲染已识别的 JSON 配置，跳过重新识别
 sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json \
     --out examples/out/from_config.png
 ```
 
-输出尺寸默认 512×512、每像素 16 次超采样。渲染 512²/24spp 在 M2 Pro 上约 170 ms（CPU 后端）。
+输出尺寸默认 512×512、每像素 16 次超采样。Apple M4 上 512²/16spp：纯色背景 **≈ 6 ms**，
+含地面 ≈ 18 ms（Metal 后端）；CPU 后端约 56 ms。
 
 ## 3. 灯光 / 环境参数
 
@@ -75,7 +85,7 @@ sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json \
 | `--no-floor` | 关 | 去掉地面，仅保留材质球 |
 | `--camera-yaw` / `--camera-pitch` / `--distance` | 0 / 9 / 1.0 | 相机环绕与取景 |
 
-三种典型布光（`run_plank_flooring.sh` 会全部生成）：
+三种典型布光（`run_plank_flooring.sh` 会全部生成；如需地面请加 `--bg gradient --floor`）：
 
 ```bash
 # 低照度：压暗主光、抬高曝光，看暗部材质表现
@@ -110,7 +120,8 @@ sbp batch examples --out examples/out/batch --json
    
    两者现在直接参与着色；`disp_1k.png`（16-bit）继续提供大尺度沟槽，与法线**叠加**。
    未启用 OpenEXR 时会回退：Roughness ← `arm.G`，Normal ← 置换凹凸，并给出 `texture-unreadable` 警告。
-2. **GPU**：macOS 默认走 Metal 计算后端（Apple Silicon 512²/16spp ≈ 25–35 ms），无需窗口；`--backend cpu` 可切到参考实现做像素对比。Windows 目前只有 CPU 后端，Vulkan 待接线。
+2. **GPU**：macOS 默认走 Metal 计算后端（Apple Silicon 512²/16spp ≈ 6 ms，纯色背景），无需窗口；`--backend cpu` 可切到参考实现做像素对比。Windows 目前只有 CPU 后端，Vulkan 待接线。
+3. **地面**：默认关闭（纯色/透明背景才是产出默认值）；`--floor` 开启影棚地面与接触阴影，成本约 3 倍。
 3. **法线约定**：`nor_gl` → `opengl`；若换成 `nor_dx`，侧车会记录 `directx`，渲染前自动翻转绿通道。
 
 ## 6. 素材来源
