@@ -110,11 +110,19 @@ inline V3 env_color(const EnvRig& rig, V3 dir, float lobe_scale) {
     return base;
 }
 
+// Backdrop in display space (sRGB 0..1): bypasses exposure and tonemapping so a
+// solid colour comes out exactly as requested.
 inline V3 backdrop(constant SbpPbrParams& p, V3 d) {
     // enum BgMode: 0 transparent, 1 gradient, 2 solid
     if (p.background == 2) return make_v3(p.bg_color[0], p.bg_color[1], p.bg_color[2]);
     const float t = smoothstepf(-0.6f, 0.8f, d.y);
-    return mixv(make_v3(0.035f, 0.036f, 0.042f), make_v3(0.19f, 0.20f, 0.23f), t);
+    return mixv(make_v3(0.043f, 0.047f, 0.055f), make_v3(0.165f, 0.180f, 0.212f), t);
+}
+
+inline V3 encode_display(V3 c) {
+    return make_v3(c.x <= 0.0031308f ? c.x * 12.92f : 1.055f * pow(c.x, 1.0f / 2.4f) - 0.055f,
+                   c.y <= 0.0031308f ? c.y * 12.92f : 1.055f * pow(c.y, 1.0f / 2.4f) - 0.055f,
+                   c.z <= 0.0031308f ? c.z * 12.92f : 1.055f * pow(c.z, 1.0f / 2.4f) - 0.055f);
 }
 
 // ---------------------------------------------------------------- BRDF
@@ -218,8 +226,33 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
     const float exposure = pow(2.0f, p.exposure);
     const bool floor_on = p.floor_on != 0;
 
+    const float ndc_x0 = (float(x) + 0.5f) / float(p.width) * 2.0f - 1.0f;
+    const float ndc_y0 = 1.0f - (float(y) + 0.5f) / float(p.height) * 2.0f;
+    const V3 pixel_dir = normalize3(forward + right * (ndc_x0 * p.aspect * p.tan_half_fov) +
+                                    up * (ndc_y0 * p.tan_half_fov));
+
+    // Fast path: a pixel whose centre ray clears the sphere silhouette AND sits
+    // above the floor horizon cannot hit anything, so the whole sample loop is
+    // skipped. Background pixels are a large share of a catalogue preview.
+    {
+        const float distance_to_axis = length3(cross3(eye, pixel_dir));
+        (void)ndc_x0;
+        (void)ndc_y0;
+        const bool above_horizon = pixel_dir.y >= 0.0f;
+        if (distance_to_axis > kSphereRadius * 1.02f && (!floor_on || above_horizon)) {
+            if (p.background == 0) {
+                out_tex.write(float4(0.0f), gid);
+            } else {
+                const V3 bg = backdrop(p, pixel_dir);
+                out_tex.write(float4(sat(bg.x), sat(bg.y), sat(bg.z), 1.0f), gid);
+            }
+            return;
+        }
+    }
+
     V3 accum = make_v3(0.0f, 0.0f, 0.0f);
     float alpha_sum = 0.0f;
+    float fade_sum = 0.0f;
 
     const int grid = p.grid;
     for (int sy = 0; sy < grid; ++sy) {
@@ -254,13 +287,8 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
             }
 
             if (t_sphere < 0.0f && t_floor < 0.0f) {
-                if (p.background == 0) {
-                    accum += make_v3(0.0f, 0.0f, 0.0f);
-                } else {
-                    accum += backdrop(p, dir);
-                    out_alpha = 1.0f;
-                }
-                alpha_sum += out_alpha;
+                // Misses only affect coverage; the backdrop is composited in
+                // display space after tonemapping.
                 continue;
             }
 
@@ -297,7 +325,9 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
             const SlotSample s_normal = make_sample(tex1, smp, p, 1, u, v);
             const SlotSample s_height = make_sample(tex2, smp, p, 2, u, v);
             const SlotSample s_rough = make_sample(tex3, smp, p, 3, u, v);
-            const SlotSample s_metal = make_sample(tex4, smp, p, 4, u, v);
+            // Reuse the packed-map fetch when ARM/ORM feeds both slots.
+            const SlotSample s_metal =
+                p.share_arm != 0 && s_rough.used ? s_rough : make_sample(tex4, smp, p, 4, u, v);
             const SlotSample s_ao = make_sample(tex5, smp, p, 5, u, v);
             const SlotSample s_emis = make_sample(tex6, smp, p, 6, u, v);
             const SlotSample s_spec = make_sample(tex7, smp, p, 7, u, v);
@@ -390,8 +420,7 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
                 const float radial = sqrt(pt.x * pt.x + pt.z * pt.z);
                 const float contact = mix(0.35f, 1.0f, smoothstepf(1.02f, 2.4f, radial));
                 color = color * contact;
-                const float fade = smoothstepf(2.2f, 6.0f, radial);
-                color = mixv(color, backdrop(p, dir), fade);
+                fade_sum += smoothstepf(2.2f, 6.0f, radial);
             }
 
             if (s_emis.used) color += make_v3(s_emis.rgba.x, s_emis.rgba.y, s_emis.rgba.z);
@@ -403,8 +432,8 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
     }
 
     const float inv = 1.0f / float(grid * grid);
-    V3 c = accum * inv;
-    const float alpha = alpha_sum * inv;
+    const float alpha = sat(alpha_sum * inv);
+    V3 c = alpha > 1e-4f ? accum * (inv / alpha) : make_v3(0.0f, 0.0f, 0.0f);
 
     c = c * exposure;
     if (p.tonemap == 0) {
@@ -422,11 +451,15 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
         c = make_v3(sat(c.x), sat(c.y), sat(c.z));
     }
 
-    const float3 encoded = float3(sat(c.x <= 0.0031308f ? c.x * 12.92f
-                                                              : 1.055f * pow(c.x, 1.0f / 2.4f) - 0.055f),
-                                  sat(c.y <= 0.0031308f ? c.y * 12.92f
-                                                              : 1.055f * pow(c.y, 1.0f / 2.4f) - 0.055f),
-                                  sat(c.z <= 0.0031308f ? c.z * 12.92f
-                                                              : 1.055f * pow(c.z, 1.0f / 2.4f) - 0.055f));
-    out_tex.write(float4(encoded, sat(alpha)), gid);
+    V3 display = encode_display(c);
+
+    // Floor fades into the backdrop after tonemapping to avoid a seam.
+    const float fade = sat(fade_sum * inv);
+    const V3 bg = backdrop(p, pixel_dir);
+    if (fade > 0.0f) display = mixv(display, bg, fade);
+
+    // Transparent output keeps straight alpha; opaque output is composited.
+    if (p.background != 0) display = mixv(bg, display, alpha);
+
+    out_tex.write(float4(sat(display.x), sat(display.y), sat(display.z), alpha), gid);
 }

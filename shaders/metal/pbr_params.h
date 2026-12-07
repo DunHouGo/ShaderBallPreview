@@ -49,7 +49,7 @@ struct SbpPbrParams {
     int background;   // 0 gradient, 1 solid, 2 transparent
     int floor_on;
     int spec_gloss;
-    int unused1;
+    int share_arm;    // 1 when roughness and metallic reference the same texture
 
     int slot_chan[SBP_SLOT_COUNT];    // -1 = use R, 0..3 = RGBA channel, -999 = slot unused
     int slot_flags[SBP_SLOT_COUNT];   // bit0 = flip green (DirectX normals)

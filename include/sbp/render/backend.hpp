@@ -41,7 +41,7 @@ struct LightingSettings {
     float key_azimuth_deg = 40.0f;    // 0 = +X, 90 = +Z (degrees, CCW seen from above)
     float key_elevation_deg = 35.0f;  // -90 .. 90
     float fill_intensity = 0.3f;      // cool fill from the opposite side
-    bool ground_plane = true;         // infinite floor at y = -1 with contact shadow
+    bool ground_plane = false;        // opt-in studio floor (y = -1, contact shadow)
 };
 
 struct RenderSettings {
@@ -53,8 +53,10 @@ struct RenderSettings {
     float tiling = 2.0f;              // UV repeat count over the sphere
     float normal_strength = 1.0f;     // normal map intensity (0 disables)
     float height_strength = 0.35f;    // displacement-as-bump intensity
-    BgMode background = BgMode::Gradient;
-    float bg_color[3] = {0.05f, 0.05f, 0.06f};
+    // Catalogue-friendly default: a flat backdrop colour instead of the studio
+    // gradient. Use BgMode::Transparent for alpha output (floor is disabled there).
+    BgMode background = BgMode::Solid;
+    float bg_color[3] = {0.09f, 0.098f, 0.112f};   // #17191D
     CameraSettings camera;
     LightingSettings lighting;
     bool wireframe_overlay = false;   // debug aid: UV / normal visualization

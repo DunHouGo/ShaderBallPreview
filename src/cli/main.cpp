@@ -59,9 +59,9 @@ void print_usage() {
         "  --tiling <f>          UV repeats across the ball       (default 2)\n"
         "  --exposure <stops>    Exposure in stops                (default 0)\n"
         "  --tonemap <name>      aces|agx|reinhard|linear         (default aces)\n"
-        "  --bg <mode>           gradient|solid|transparent       (default gradient)\n"
-        "  --bg-color <hex>      Background colour for solid mode (default 0C0D0F)\n"
-        "  --no-floor            Disable the ground plane\n"
+        "  --bg <mode>           solid|transparent|gradient       (default solid)\n"
+        "  --bg-color <hex>      Backdrop colour for solid mode   (default 17191D)\n"
+        "  --floor / --no-floor  Force the ground plane on / off  (transparent: off)\n"
         "  --normal-strength <f> Normal map strength              (default 1.0)\n"
         "  --height-strength <f> Displacement bump strength       (default 0.35)\n"
         "\n"
@@ -105,7 +105,8 @@ struct Args {
     float camera_yaw = 0.0f;
     float camera_pitch = 8.0f;
     float distance = 1.0f;
-    bool floor = true;
+    bool floor = false;
+    bool floor_explicit = false;
     bool refresh = false;
     bool no_cache = false;
     bool json = false;
@@ -171,8 +172,12 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.camera_pitch = std::stof(next("--camera-pitch"));
         } else if (a == "--distance") {
             args.distance = std::stof(next("--distance"));
+        } else if (a == "--floor") {
+            args.floor = true;
+            args.floor_explicit = true;
         } else if (a == "--no-floor") {
             args.floor = false;
+            args.floor_explicit = true;
         } else if (a == "--refresh") {
             args.refresh = true;
         } else if (a == "--no-cache") {
@@ -225,9 +230,16 @@ sbp::RenderSettings render_settings(const Args& args) {
     else if (args.tonemap == "linear") settings.tonemap = sbp::Tonemap::Linear;
     else settings.tonemap = sbp::Tonemap::Aces;
 
-    if (args.bg == "transparent") settings.background = sbp::BgMode::Transparent;
-    else if (args.bg == "solid") settings.background = sbp::BgMode::Solid;
-    else settings.background = sbp::BgMode::Gradient;
+    if (args.bg == "transparent") {
+        settings.background = sbp::BgMode::Transparent;
+        // An alpha cut-out must not contain the ground plane: it would be an
+        // opaque sheet across the whole lower half. --floor overrides.
+        if (!args.floor_explicit) settings.lighting.ground_plane = false;
+    } else if (args.bg == "gradient") {
+        settings.background = sbp::BgMode::Gradient;
+    } else {
+        settings.background = sbp::BgMode::Solid;
+    }
 
     if (!args.bg_color.empty()) {
         unsigned int rgb = 0;

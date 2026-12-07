@@ -263,19 +263,26 @@ public:
         const MaterialTextures& mat = textures_;
         const bool floor_on = settings.lighting.ground_plane;
 
-        // Backdrop radiance: identical function for ray misses and for the far
-        // floor, so the horizon line cannot show a colour discontinuity.
+        // Backdrop in *display* space (sRGB, 0..1). It bypasses exposure and
+        // tonemapping: a solid colour must come out as the exact colour asked for.
         auto backdrop = [&](const Vec3& d) -> Vec3 {
             if (settings.background == BgMode::Solid) {
                 return Vec3(settings.bg_color[0], settings.bg_color[1], settings.bg_color[2]);
             }
             const float t = smoothstepf(-0.6f, 0.8f, d.y);
-            return mixv(Vec3(0.035f, 0.036f, 0.042f), Vec3(0.19f, 0.20f, 0.23f), t);
+            return mixv(Vec3(0.043f, 0.047f, 0.055f), Vec3(0.165f, 0.180f, 0.212f), t);
+        };
+
+        auto encode_srgb = [](float x) {
+            const float v = clampf(x, 0.0f, 1.0f);
+            return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
         };
 
         // Radiance for one ray.
-        auto trace = [&](const Vec3& origin, const Vec3& dir, float* out_alpha) -> Vec3 {
+        auto trace = [&](const Vec3& origin, const Vec3& dir, float* out_alpha,
+                        float* out_fade) -> Vec3 {
             *out_alpha = 0.0f;
+            *out_fade = 0.0f;
 
             float t_sphere = -1.0f;
             {
@@ -297,9 +304,8 @@ public:
             }
 
             if (t_sphere < 0.0f && t_floor < 0.0f) {
-                if (settings.background == BgMode::Transparent) return Vec3(0.0f);
-                *out_alpha = 1.0f;
-                return backdrop(dir);
+                *out_alpha = 0.0f;   // composited against the backdrop later
+                return Vec3(0.0f);
             }
 
             const bool hit_floor = t_floor > 0.0f && (t_sphere < 0.0f || t_floor < t_sphere);
@@ -430,8 +436,7 @@ public:
                 const float radial = std::sqrt(p.x * p.x + p.z * p.z);
                 const float contact = mixf(0.35f, 1.0f, smoothstepf(1.02f, 2.4f, radial));
                 color = color * contact;
-                const float fade = smoothstepf(2.2f, 6.0f, radial);
-                color = mixv(color, backdrop(dir), fade);
+                *out_fade = smoothstepf(2.2f, 6.0f, radial);
             }
 
             if (mat.emissive.valid()) {
@@ -443,43 +448,57 @@ public:
         };
 
         // Tone mapping + sRGB encode.
-        auto finish = [&](const Vec3& linear, float alpha, unsigned char* out) {
-            Vec3 c = linear * exposure;
-            switch (settings.tonemap) {
-                case Tonemap::Aces: {
-                    const float a = 2.51f, b = 0.03f, cc = 2.43f, d = 0.59f, e = 0.14f;
-                    auto aces = [&](float x) {
-                        return clampf((x * (a * x + b)) / (x * (cc * x + d) + e), 0.0f, 1.0f);
-                    };
-                    c = Vec3(aces(c.x), aces(c.y), aces(c.z));
-                    break;
+        /// Tone-map + encode a linear radiance sum, then composite over the
+        /// display-space backdrop. Hits are averaged over their own sample count
+        /// so silhouette edges anti-alias correctly against the backdrop.
+        auto resolve = [&](const Vec3& radiance_sum, float alpha_sum, float fade_sum, float inv,
+                           const Vec3& bg_display, unsigned char* out) {
+            const float alpha = clampf(alpha_sum * inv, 0.0f, 1.0f);
+            Vec3 display(0.0f);
+            if (alpha > 1e-4f) {
+                Vec3 c = radiance_sum * (inv / alpha) * exposure;
+                switch (settings.tonemap) {
+                    case Tonemap::Aces: {
+                        const float a = 2.51f, b = 0.03f, cc = 2.43f, d = 0.59f, e = 0.14f;
+                        auto aces = [&](float x) {
+                            return clampf((x * (a * x + b)) / (x * (cc * x + d) + e), 0.0f, 1.0f);
+                        };
+                        c = Vec3(aces(c.x), aces(c.y), aces(c.z));
+                        break;
+                    }
+                    case Tonemap::Agx: {
+                        auto agx = [](float x) {
+                            const float v = clampf(x, 0.0f, 4.0f);
+                            return clampf(
+                                (v * (v * 0.36f + 0.09f)) / (v * (v * 0.30f + 0.35f) + 0.12f), 0.0f,
+                                1.0f);
+                        };
+                        c = Vec3(agx(c.x), agx(c.y), agx(c.z));
+                        break;
+                    }
+                    case Tonemap::Reinhard:
+                        c = Vec3(c.x / (1.0f + c.x), c.y / (1.0f + c.y), c.z / (1.0f + c.z));
+                        break;
+                    case Tonemap::Linear:
+                        c = Vec3(clampf(c.x, 0.0f, 1.0f), clampf(c.y, 0.0f, 1.0f),
+                                 clampf(c.z, 0.0f, 1.0f));
+                        break;
                 }
-                case Tonemap::Agx: {
-                    auto agx = [](float x) {
-                        const float v = clampf(x, 0.0f, 4.0f);
-                        return clampf((v * (v * 0.36f + 0.09f)) / (v * (v * 0.30f + 0.35f) + 0.12f),
-                                      0.0f, 1.0f);
-                    };
-                    c = Vec3(agx(c.x), agx(c.y), agx(c.z));
-                    break;
-                }
-                case Tonemap::Reinhard: {
-                    c = Vec3(c.x / (1.0f + c.x), c.y / (1.0f + c.y), c.z / (1.0f + c.z));
-                    break;
-                }
-                case Tonemap::Linear:
-                    c = Vec3(clampf(c.x, 0.0f, 1.0f), clampf(c.y, 0.0f, 1.0f),
-                             clampf(c.z, 0.0f, 1.0f));
-                    break;
+                display = Vec3(encode_srgb(c.x), encode_srgb(c.y), encode_srgb(c.z));
             }
-            auto encode = [](float x) {
-                const float v = clampf(x, 0.0f, 1.0f);
-                return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
-            };
-            out[0] = static_cast<unsigned char>(encode(c.x) * 255.0f + 0.5f);
-            out[1] = static_cast<unsigned char>(encode(c.y) * 255.0f + 0.5f);
-            out[2] = static_cast<unsigned char>(encode(c.z) * 255.0f + 0.5f);
-            out[3] = static_cast<unsigned char>(clampf(alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
+
+            // Floor fades into the backdrop after tonemapping to avoid a seam.
+            const float fade = clampf(fade_sum * inv, 0.0f, 1.0f);
+            if (fade > 0.0f) display = mixv(display, bg_display, fade);
+
+            // Transparent output keeps straight alpha; opaque output is composited.
+            if (settings.background != BgMode::Transparent) {
+                display = mixv(bg_display, display, alpha);
+            }
+            out[0] = static_cast<unsigned char>(clampf(display.x, 0.0f, 1.0f) * 255.0f + 0.5f);
+            out[1] = static_cast<unsigned char>(clampf(display.y, 0.0f, 1.0f) * 255.0f + 0.5f);
+            out[2] = static_cast<unsigned char>(clampf(display.z, 0.0f, 1.0f) * 255.0f + 0.5f);
+            out[3] = static_cast<unsigned char>(alpha * 255.0f + 0.5f);
         };
 
         const unsigned threads = std::max(1u, std::min(16u, std::thread::hardware_concurrency()));
@@ -490,8 +509,40 @@ public:
                 const std::uint32_t y = next_row.fetch_add(1);
                 if (y >= height) break;
                 for (std::uint32_t x = 0; x < width; ++x) {
+                    // Fast path: centre ray clears the silhouette and the floor
+                    // horizon -> nothing can be hit, skip every sample.
+                    {
+                        const float cx =
+                            (static_cast<float>(x) + 0.5f) / static_cast<float>(width) * 2.0f - 1.0f;
+                        const float cy =
+                            1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(height) * 2.0f;
+                        const Vec3 centre_dir = normalize(forward + right * (cx * aspect * tan_half) +
+                                                          up * (cy * tan_half));
+                        const float axis_distance = length(cross(eye, centre_dir));
+                        const bool above_horizon = centre_dir.y >= 0.0f;
+                        if (axis_distance > 1.02f && (!floor_on || above_horizon)) {
+                            unsigned char* out_px =
+                                image.pixels.data() +
+                                (static_cast<std::size_t>(y) * width + x) * 4u;
+                            if (settings.background == BgMode::Transparent) {
+                                out_px[0] = out_px[1] = out_px[2] = out_px[3] = 0;
+                            } else {
+                                const Vec3 bg = backdrop(centre_dir);
+                                out_px[0] = static_cast<unsigned char>(
+                                    clampf(bg.x, 0.0f, 1.0f) * 255.0f + 0.5f);
+                                out_px[1] = static_cast<unsigned char>(
+                                    clampf(bg.y, 0.0f, 1.0f) * 255.0f + 0.5f);
+                                out_px[2] = static_cast<unsigned char>(
+                                    clampf(bg.z, 0.0f, 1.0f) * 255.0f + 0.5f);
+                                out_px[3] = 255;
+                            }
+                            continue;
+                        }
+                    }
+
                     Vec3 accum(0.0f);
                     float alpha_sum = 0.0f;
+                    float fade_sum = 0.0f;
                     for (int sy = 0; sy < grid; ++sy) {
                         for (int sx = 0; sx < grid; ++sx) {
                             const int sx_seed = static_cast<int>(x) * 131 + sx;
@@ -511,14 +562,23 @@ public:
                             const Vec3 dir = normalize(forward + right * (ndc_x * tan_half) +
                                                        up * (ndc_y * tan_half));
                             float a = 0.0f;
-                            accum += trace(eye, dir, &a);
+                            float fade = 0.0f;
+                            accum += trace(eye, dir, &a, &fade);
                             alpha_sum += a;
+                            fade_sum += fade;
                         }
                     }
                     const float inv = 1.0f / static_cast<float>(grid * grid);
                     const std::size_t idx =
                         (static_cast<std::size_t>(y) * width + x) * 4u;
-                    finish(accum * inv, alpha_sum * inv, image.pixels.data() + idx);
+                    const float cx =
+                        (static_cast<float>(x) + 0.5f) / static_cast<float>(width) * 2.0f - 1.0f;
+                    const float cy =
+                        1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(height) * 2.0f;
+                    const Vec3 pixel_dir = normalize(forward + right * (cx * aspect * tan_half) +
+                                                     up * (cy * tan_half));
+                    resolve(accum, alpha_sum, fade_sum, inv, backdrop(pixel_dir),
+                            image.pixels.data() + idx);
                 }
             }
         };

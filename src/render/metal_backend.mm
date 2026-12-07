@@ -57,6 +57,28 @@ constexpr int kUnusedSlot = -999;
 
 float radians_of(float deg) { return deg * 3.14159265358979f / 180.0f; }
 
+/// IEEE-754 binary32 -> binary16 (round to nearest even), for RGBA16Float uploads.
+std::uint16_t float_to_half_bits(float value) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const std::uint32_t sign = (bits >> 16) & 0x8000u;
+    std::int32_t exponent = static_cast<std::int32_t>((bits >> 23) & 0xFFu) - 127;
+    std::uint32_t mantissa = bits & 0x7FFFFFu;
+
+    if (exponent > 15) return static_cast<std::uint16_t>(sign | 0x7C00u);   // overflow -> inf
+    if (exponent < -24) return static_cast<std::uint16_t>(sign);            // underflow -> 0
+    if (exponent < -14) {
+        // subnormal: shift the implicit bit into the mantissa
+        const std::uint32_t shift = static_cast<std::uint32_t>(-exponent - 14);
+        mantissa = (mantissa | 0x800000u) >> (shift + 1);
+        const std::uint32_t rounded = (mantissa + 1u) >> 1;
+        return static_cast<std::uint16_t>(sign | rounded);
+    }
+    const std::uint32_t half_exp = static_cast<std::uint32_t>(exponent + 15) << 10;
+    const std::uint32_t half_mant = (mantissa + 0x1000u) >> 13;   // round to nearest
+    return static_cast<std::uint16_t>(sign | half_exp | half_mant);
+}
+
 std::string ns_to_string(NSError* error) {
     if (error == nil) return "unknown error";
     const char* text = error.localizedDescription.UTF8String;
@@ -97,7 +119,15 @@ public:
             if (source == nil) {
                 return make_error(ErrorCode::Internal, "embedded Metal source is not UTF-8", "metal");
             }
-            library_ = [device_ newLibraryWithSource:source options:nil error:&error];
+            // Fast math: transcendentals (acos/exp/pow) dominate the kernel and
+            // the preview tolerates ~1e-4 relative error; parity is guarded by
+            // the PSNR test rather than by exact bit equality with the CPU path.
+            MTLCompileOptions* options = [[MTLCompileOptions alloc] init];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            options.fastMathEnabled = YES;
+#pragma clang diagnostic pop
+            library_ = [device_ newLibraryWithSource:source options:options error:&error];
             if (library_ == nil) {
                 return make_error(ErrorCode::RenderFailed,
                                   "Metal shader compilation failed: " + ns_to_string(error), "metal");
@@ -167,6 +197,14 @@ public:
             slot_params_.slot_chan[static_cast<std::size_t>(ref.index)] = ref.slot->channel;
             slot_params_.slot_flags[static_cast<std::size_t>(ref.index)] = ref.slot->flip_green ? 1 : 0;
         }
+
+        // Roughness and metallic frequently come from the same packed map
+        // (ARM/ORM). Sampling it twice costs one full bilinear fetch per sample.
+        slot_params_.share_arm =
+            (textures_.roughness.valid() && textures_.metallic.valid() &&
+             textures_.roughness.tex == textures_.metallic.tex)
+                ? 1
+                : 0;
 
         if (textures_.height.valid()) {
             slot_params_.height_texel_w = 1.0f / static_cast<float>(textures_.height.tex->width);
@@ -279,8 +317,11 @@ private:
     }
 
     id<MTLTexture> upload_texture(const Texture2D& source) {
+        // half precision halves the texel footprint; the kernel is texture
+        // bandwidth bound (8 bilinear fetches per sample), and half is ample for
+        // 8/16-bit source maps. Parity is guarded by the PSNR test.
         MTLTextureDescriptor* descriptor = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
                                          width:static_cast<NSUInteger>(source.width)
                                         height:static_cast<NSUInteger>(source.height)
                                       mipmapped:NO];
@@ -289,15 +330,19 @@ private:
         id<MTLTexture> texture = [device_ newTextureWithDescriptor:descriptor];
         if (texture == nil) return nil;
 
+        const std::size_t texels = static_cast<std::size_t>(source.width) *
+                                   static_cast<std::size_t>(source.height) * 4u;
+        std::vector<std::uint16_t> half_pixels(texels);
+        for (std::size_t i = 0; i < texels; ++i) {
+            half_pixels[i] = float_to_half_bits(source.data[i]);
+        }
         [texture replaceRegion:MTLRegionMake2D(0, 0, static_cast<NSUInteger>(source.width),
                                                static_cast<NSUInteger>(source.height))
                    mipmapLevel:0
-                     withBytes:source.data.data()
-                   bytesPerRow:static_cast<NSUInteger>(source.width) * 4u *
-                               static_cast<NSUInteger>(sizeof(float))];
+                     withBytes:half_pixels.data()
+                   bytesPerRow:static_cast<NSUInteger>(source.width) * 4u * 2u];
         const auto texel_bytes = static_cast<std::uint64_t>(source.width) *
-                                 static_cast<std::uint64_t>(source.height) * 4u *
-                                 static_cast<std::uint64_t>(sizeof(float));
+                                 static_cast<std::uint64_t>(source.height) * 4u * 2u;
         texture_bytes_ += texel_bytes;
         return texture;
     }
