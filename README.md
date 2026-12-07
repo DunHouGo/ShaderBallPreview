@@ -1,26 +1,27 @@
 # ShaderBallPreview
 
-轻量级 PBR 材质球预览图生成器。扫描贴图库 → 识别 PBR 套图 → GPU 渲染 → 批量出图。
+轻量级 PBR 材质球预览图生成器。扫描贴图库 → 识别 PBR 套图 → 渲染材质球 → 批量出图。
 
-C++23 实现，覆盖 Windows 与 macOS，提供 CLI、Python 绑定与 MCP 接口。
+C++23 实现，覆盖 Windows 与 macOS；提供 CLI，规划中提供 Python 绑定与 MCP 接口。
+
+![plank_flooring_04 预览](docs/images/plank_flooring_04_preview.png)
 
 ---
 
 ## 状态
 
-**M0（仓库与契约基线）已完成**：目录结构、CMake/Presets、CI、公共 API 契约、命名 profile 草案、CLI 参数面。
-
-当前 `sbp detect / render / batch` 返回退出码 `3`（未接线），属预期行为；命令面已冻结，供后续模块与集成测试对齐。
+**M1 完成 / M2 部分落地**：命名识别、`.pbr.json` 侧车缓存、单图与批量渲染、灯光参数控制均已可用，并用手头真实的 Poly Haven 套图验证通过。GPU 后端（Vulkan/MoltenVK）尚未接线，自动降级到 CPU 后端。
 
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
-| M0 | 仓库骨架、构建、CI、API 契约 | ✅ |
-| M1 | 识别内核 + `.pbr.json` 侧车 + `sbp detect` | 计划中 |
-| M2 | Vulkan 离屏后端 + 着色器 + `sbp render` | 计划中 |
-| M3 | 批量引擎 + 续跑 + `sbp batch` | 计划中 |
-| M4 | Python 绑定 + MCP 工具 | 计划中 |
-| M5 | 基准测试与性能门禁 | 计划中 |
-| M6 | 打包与 v0.1.0 发布 | 计划中 |
+| M0 | 仓库骨架、构建、CI、API 契约 | ✅ 完成 |
+| M1 | 识别内核 + `.pbr.json` 侧车 + `sbp detect` | ✅ 完成 |
+| M2 | 渲染后端：CPU 预览后端 + 灯光参数 | 🟡 CPU 可用；Vulkan/Metal 待接线 |
+| M2.1 | EXR（DWA）读取，法线/粗糙度原生精度 | ⏳ 待做 |
+| M3 | 批量引擎 + 续跑 + `sbp batch` | 🟡 已可用（worker 池、跳过已存在、JSON 报告） |
+| M4 | Python 绑定 + MCP 工具 | ⏳ 待做 |
+| M5 | 基准测试与性能门禁 | ⏳ 待做 |
+| M6 | 打包与 v0.1.0 发布 | ⏳ 待做 |
 
 ---
 
@@ -32,10 +33,9 @@ C++23 实现，覆盖 Windows 与 macOS，提供 CLI、Python 绑定与 MCP 接�
 cmake --preset macos-release          # 或 windows-msvc-release
 cmake --build --preset macos-release
 ctest --test-dir out/build/macos-release --output-on-failure
-./out/build/macos-release/bin/sbp version
 ```
 
-无 Ninja 时可回退：
+无 Ninja 时：
 
 ```bash
 cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify -j
@@ -46,8 +46,8 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify 
 | 选项 | 默认 | 说明 |
 |------|------|------|
 | `SBP_BUILD_CLI` | ON | 生成 `sbp` 可执行体 |
-| `SBP_BUILD_TESTS` | ON | 单元与集成测试 |
-| `SBP_ENABLE_VULKAN` | OFF | 启用 GPU 后端（M2 起生效） |
+| `SBP_BUILD_TESTS` | ON | 冒烟测试 + 端到端管线测试 |
+| `SBP_ENABLE_VULKAN` | OFF | 启用 GPU 后端（M2 接线后生效） |
 | `SBP_BUILD_PYTHON` | OFF | pybind11 模块（M4） |
 | `SBP_BUILD_MCP` | OFF | MCP stdio 服务器（M4） |
 | `SBP_BUILD_BENCH` | OFF | 基准测试目标（M5） |
@@ -55,32 +55,28 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify 
 
 ---
 
-## 用法（目标接口）
+## 快速开始
 
 ```bash
-# 识别并写出 .pbr.json 侧车
-sbp detect libs/ --profile polyhaven
+# 1. 识别（首次运行写出侧车，约 20 ms；再次运行命中缓存，约 0.7 ms）
+sbp detect examples/plank_flooring_04
 
-# 渲染单张材质球
-sbp render libs/rock_boulder_02 --out preview.png --width 512 --spp 64
+# 2. 渲染默认影棚布光
+sbp render examples/plank_flooring_04 --out renders/plank.png --width 512 --spp 24
 
-# 批量渲染
-sbp batch libs/ --out renders/ --width 512 --workers 4
+# 3. 调整灯光：主光方位/仰角/强度、补光、环境旋转、曝光
+sbp render examples/plank_flooring_04 --out renders/key2.png \
+    --key-azimuth 120 --key-elevation 15 --key-intensity 3.0 \
+    --fill-intensity 0.15 --env-rotation 30 --exposure 0.3
 
-# 查看可用后端
-sbp backends
+# 4. 批量
+sbp batch examples --out renders/batch --width 512 --workers 4 --json
+
+# 5. 直接渲染已识别的配置（跳过重新识别）
+sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json --out renders/cfg.png
 ```
 
-Python：
-
-```python
-import sbp
-sets = sbp.detect("libs/", profiles=["polyhaven", "fab"])
-sbp.render(sets[0], out="preview.png")
-report = sbp.render_many("libs/", out_dir="renders/", workers=4)
-```
-
-MCP：`sbp_mcp` 以 stdio JSON-RPC 暴露 `sbp_detect_materials`、`sbp_render_preview`、`sbp_batch_render` 等 7 个工具，详见开发计划 §9。
+完整参数见 [docs/USAGE.md](docs/USAGE.md)，可复现示例见 [examples/README.md](examples/README.md) 与 `examples/run_plank_flooring.sh`。
 
 ---
 
@@ -104,19 +100,28 @@ MCP：`sbp_mcp` 以 stdio JSON-RPC 暴露 `sbp_detect_materials`、`sbp_render_p
 include/sbp/     公共头文件（唯一对外契约）
 src/             实现：core / pbr / render / batch / mcp / cli
 profiles/        命名方言规则（JSON）
-shaders/glsl/    渲染着色器
-bindings/python/ pybind11 模块与打包配置
-tests/           单元、集成、标注语料
+third_party/     stb_image、stb_image_write、nlohmann/json（单头文件，无运行时依赖）
+examples/        真实素材示例（Poly Haven, CC0）与可复现脚本
+tests/           冒烟测试 + 端到端管线测试
 bench/           微基准、端到端脚本、性能基线
-docs/            开发计划、识别规范、基准方案、ADR
+docs/            开发计划、使用手册、识别规范、基准方案、ADR
 ```
+
+---
+
+## 已知限制
+
+1. **EXR（DWA）暂不解码**：内置解码器只覆盖 PNG/JPG。示例套图的 `nor_gl.exr` / `rough.exr` 会被正确识别并写入侧车，但渲染时回落为 `arm.G` 粗糙度 + 置换凹凸法线，并输出警告。
+2. **GPU 后端未接线**：`available_backends()` 目前只有 `cpu`，`--json` 报告 `fell_back=true`。
+3. **预览而非最终质量**：解析式单次散射着色（GGX 直射 + 程序化影棚 IBL），不是路径追踪；用于快速看材质，不用于出大图。
 
 ---
 
 ## 文档
 
 - [开发计划](docs/DEVELOPMENT_PLAN.md) — 范围、模块划分、里程碑、验收标准、性能预算
-- [PBR 命名与识别算法](docs/PBR_RECOGNITION.md) — 角色映射、别名表、置信度、语料与指标
+- [使用手册](docs/USAGE.md) — 命令、灯光参数、配置与批量的完整参考
+- [PBR 命名与识别算法](docs/PBR_RECOGNITION.md) — 角色映射、别名表、置信度、语料指标
 - [性能基准方案](docs/BENCHMARK_PLAN.md) — 场景矩阵、度量方法、门禁与对照实验
 - [ADR 0001：渲染后端](docs/adr/0001-render-backend.md)
 
@@ -124,4 +129,4 @@ docs/            开发计划、识别规范、基准方案、ADR
 
 ## 许可
 
-MIT（待补 `LICENSE` 文件）。
+MIT（待补 `LICENSE` 文件）。`examples/plank_flooring_04` 素材来自 Poly Haven，CC0。

@@ -1,0 +1,191 @@
+# 使用手册
+
+> 适用于 v0.0.1 当前实现：识别、侧车缓存、单图/批量渲染、灯光控制均已可用；GPU 后端尚未接线（自动降级 CPU）。
+
+---
+
+## 1. 构建
+
+```bash
+cmake --preset macos-release          # 或 windows-msvc-release
+cmake --build --preset macos-release
+ctest --test-dir out/build/macos-release --output-on-failure
+```
+
+无 Ninja 时：
+
+```bash
+cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release -DSBP_WERROR=ON
+cmake --build out/verify -j
+```
+
+产物：`out/build/<preset>/bin/sbp`。
+
+---
+
+## 2. 命令总览
+
+```
+sbp detect <dir>          扫描目录，识别材质套图并写出 <set>.pbr.json
+sbp render <dir|json>     渲染单张材质球预览
+sbp batch <dir>           扫描 + 批量渲染
+sbp backends              列出可用渲染后端
+sbp version               版本与构建信息
+```
+
+退出码：`0` 成功；`1` 参数错误；`2` 运行期错误（路径不存在、无可用套图、渲染失败）。
+
+---
+
+## 3. detect
+
+| 选项 | 说明 |
+|------|------|
+| `--profile <id>` | 只用指定方言（gsg / polyhaven / fab / polygon / generic） |
+| `--refresh` | 忽略已有侧车，强制重新识别并覆盖 |
+| `--no-cache` | 不读也不写侧车（纯内存识别，适合校验规则） |
+| `--json` | 输出机器可读结果（sets / stats / warnings） |
+| `--quiet` | 只打印套名与统计行 |
+
+识别流程：
+
+1. 递归扫描（`max_depth=3`），按扩展名白名单过滤，再做魔数校验（防止把改名的非图片当贴图）。
+2. 剥离尾部分辨率 token（`1k/2k/4k/8k/16k/512…8192`）→ 从尾部 1–3 个 token 组合查别名表（O(1)），未命中才走 profile 正则。
+3. 以"去掉地图标记后的残干"聚类成套；同一角色多文件时专用图优先，打包图（ARM/ORM/RMA）按通道展开。
+4. 计算置信度：`≥0.85` 直接接受，`0.60–0.85` 接受并写 warning，`<0.60` 拒绝。
+5. 写侧车（原子 rename），内含每张贴图的 `size + mtime_ns + hash64`。
+
+侧车命名：`<set-name>.pbr.json`，与贴图同目录。字段说明见 `docs/PBR_RECOGNITION.md` §8 与示例 `examples/plank_flooring_04/textures/plank_flooring_04.pbr.json`。
+
+### 缓存语义
+
+| 场景 | 行为 |
+|------|------|
+| 侧车存在且指纹全部匹配 | 命中，跳过重新识别（实测 0.7 ms/套） |
+| 任一贴图 size/mtime 变化 | 视为过期，重新识别并覆盖侧车 |
+| 侧车 `schema_version` 高于程序 | 返回 `Unsupported`，**不覆盖**原文件 |
+| 程序异常中断 | 临时文件残留，原文件不受影响 |
+
+---
+
+## 4. render
+
+`<dir|json>` 可以是套图目录，也可以直接指向已生成的 `.pbr.json`（跳过识别，完全按配置渲染）。
+
+### 输出
+
+| 选项 | 默认 | 说明 |
+|------|------|------|
+| `--out <path>` | `renders/<set>.png` | 可为文件或目录；扩展名决定格式（.png / .jpg） |
+| `--width` / `--height` | 512 / 512 | 输出尺寸 |
+| `--spp` | 16 | 每像素超采样数（1–64），内部按 `ceil(sqrt(spp))²` 网格抖动 |
+
+### 灯光
+
+| 选项 | 默认 | 对应参考查看器 |
+|------|------|----------------|
+| `--key-azimuth <deg>` | 40 | lightAngle（弧度）→ 换算为方位角 |
+| `--key-elevation <deg>` | 35 | lightHeight（-5..5）→ 换算为仰角 |
+| `--key-intensity <f>` | 1.5 | lightIntensity（0..10） |
+| `--fill-intensity <f>` | 0.3 | ambientIntensity（0..2），冷色补光 |
+| `--env-intensity <f>` | 1.0 | 环境（软箱）总倍率 |
+| `--env-rotation <deg>` | 0 | 环境与软箱绕 Y 旋转 |
+| `--exposure <stops>` | 0 | 曝光，`2^stops` 乘子 |
+| `--tonemap <name>` | aces | aces / agx / reinhard / linear |
+
+光照模型（解析式，非路径追踪）：
+
+```
+L = BRDF_GGX(N,V,L_key) · keyRadiance              // 主光，含球体遮挡
+  + BRDF_GGX(N,V,L_fill) · fillRadiance             // 冷色补光，无遮挡
+  + IBL_diffuse(N) · albedo · AO                    // 环境漫反射
+  + envSpecular(reflect(-V,N), roughness) · F       // 环境镜面，按粗糙度模糊
+  + emissive
+```
+
+环境为程序化影棚：竖直渐变 + 三个高斯软箱（主/补/轮廓）。`env-rotation` 旋转软箱方位，等价于旋转环境贴图。
+
+### 材质与几何
+
+| 选项 | 默认 | 说明 |
+|------|------|------|
+| `--tiling <f>` | 2.0 | UV 在球面上的重复次数 |
+| `--normal-strength <f>` | 1.0 | 法线图强度，0 关闭 |
+| `--height-strength <f>` | 0.35 | 置换图转凹凸的强度（无法线图时生效） |
+| `--bg gradient｜solid｜transparent` | gradient | 背景模式 |
+| `--bg-color <hex>` | 0C0D0F | solid 模式的背景色，如 `1A1A1E` |
+| `--no-floor` | — | 关闭地面与接触阴影 |
+
+### 相机
+
+| 选项 | 默认 |
+|------|------|
+| `--camera-yaw <deg>` | 0 |
+| `--camera-pitch <deg>` | 9 |
+| `--distance <f>` | 1.0（1.0 = 球体约占画面 72%） |
+
+### 后端
+
+| 选项 | 说明 |
+|------|------|
+| `--backend vulkan｜metal｜cpu` | 缺省按 `vulkan → metal → cpu` 探测；显式指定不可用后端会直接报错 |
+| `--json` | 输出含 `stats.backend / cpu_ms / fell_back / warnings` 的报告 |
+
+当前构建仅含 CPU 后端，`--json` 会给出 `fell_back=true` 与原因；渲染结果与 GPU 后端共用同一套着色语义，可用于像素级回归。
+
+---
+
+## 5. batch
+
+```bash
+sbp batch <library> --out renders/ --width 512 --spp 16 --workers 4
+```
+
+行为：
+
+- 先 `detect` 一次，再按 `filename_pattern`（默认 `{set_name}_{w}x{h}.png`）输出。
+- 每 worker 独立后端实例；`max_in_flight` 限制同时驻留材质数（显存保护）。
+- 单套失败只记录 `BatchItemResult{ok=false, error}`，不中断其余任务。
+- 目标文件已存在则跳过（`skipped`），支持断点续跑。
+- `--json` 输出 `succeeded / failed / skipped / total_ms / throughput_per_s` 与逐项明细。
+
+---
+
+## 6. 配置文件（PBR JSON）
+
+`render` 接受 `.pbr.json` 作为输入，等价于"用识别结果渲染，不再推断"：
+
+```bash
+sbp render path/to/set/textures/set.pbr.json --out preview.png
+```
+
+该文件也可手工编辑（例如把某张图改为 `Roughness`，或修正 `normal_convention`），渲染会完全遵从。注意：手工改过贴图角色后，建议同步删除 `fingerprints` 数组，或让程序重新识别（`--refresh`），否则指纹校验会把文件判为过期并覆盖。
+
+---
+
+## 7. 平台与格式支持
+
+| 项 | 支持 |
+|----|------|
+| 平台 | macOS 13+（arm64/x86_64）、Windows 10/11 x64 |
+| 读取 | PNG（8/16-bit）、JPG、BMP |
+| 输出 | PNG、JPG |
+| 暂不支持 | EXR（含 DWA 压缩）、TGA、TIFF、HDR、KTX2 |
+
+EXR 缺失的影响与替代路径见 `examples/README.md` §5。
+
+---
+
+## 8. 常见问题
+
+**Q：球体看起来像"糊"了一层？**
+A：多数是法线图未被读取，渲染退化为置换凹凸（控制台有 `normal-map-missing`）。改用 PNG 法线图或等待 EXR 支持。
+
+**Q：贴图被识别成两套？**
+A：分辨率 token 未落在末尾（如 `2048_brick_albedo.png`）。命名规范要求分辨率在尾部，或直接 `--profile` 限定方言后重试。
+
+**Q：同一张贴图出现两次绑定？**
+A：专用图与打包图并存（如 `rough.exr` + `arm.jpg`）是设计行为，前者为主、后者为备；渲染器取第一个可读的。
+
+**Q：渲染很慢？**
+A：CPU 后端在 512²/16spp 约 100–170 ms（M2 Pro）；1024² 约 4 倍。GPU 后端接线后预期降到 30–80 ms。
