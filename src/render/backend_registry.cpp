@@ -15,6 +15,10 @@
 #include "sbp/core/log.hpp"
 #include "sbp/render/backend.hpp"
 
+#if defined(SBP_HAVE_METAL)
+#include "metal_backend.hpp"
+#endif
+
 namespace sbp {
 
 // Implemented in cpu_backend.cpp.
@@ -23,7 +27,10 @@ std::unique_ptr<IRenderBackend> make_cpu_backend();
 namespace {
 
 bool gpu_backend_compiled(const std::string& name) {
-    // M2: Vulkan (Windows/macOS via MoltenVK) and Metal register their factories here.
+#if defined(SBP_HAVE_METAL)
+    if (name == "metal") return metal_backend_available();
+#endif
+    // Vulkan (Windows/macOS via MoltenVK) registers its factory here in M2.2.
     (void)name;
     return false;
 }
@@ -47,7 +54,9 @@ Result<std::unique_ptr<IRenderBackend>> create_backend(const BackendSelection& s
             return std::unique_ptr<IRenderBackend>(make_cpu_backend());
         }
         if (gpu_backend_compiled(name)) {
-            // M2 attaches the real constructor here.
+#if defined(SBP_HAVE_METAL)
+            if (name == "metal") return make_metal_backend();
+#endif
             SBP_WARN("backend '" + name + "' is compiled but has no factory yet; skipping");
         }
     }

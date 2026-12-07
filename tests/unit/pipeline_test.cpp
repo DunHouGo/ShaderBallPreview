@@ -4,6 +4,7 @@
 // CPU render determinism. Uses the checked-in example set, so it also guards
 // the real-world Poly Haven naming path.
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -141,6 +142,60 @@ int main() {
             check(has_non_background, "image contains shaded geometry");
         }
     }
+
+#if defined(SBP_HAVE_METAL)
+    // ---- GPU parity: the Metal kernel must match the CPU reference closely
+    {
+        sbp::RenderSettings settings;
+        settings.width = 96;
+        settings.height = 96;
+        settings.spp = 4;
+        settings.lighting.ground_plane = true;
+
+        sbp::BackendSelection cpu_selection;
+        cpu_selection.preference = {"cpu"};
+        sbp::BackendSelection gpu_selection;
+        gpu_selection.preference = {"metal"};
+
+        auto cpu_backend = sbp::create_backend(cpu_selection);
+        auto gpu_backend = sbp::create_backend(gpu_selection);
+        if (gpu_backend.ok() && cpu_backend.ok()) {
+            check(cpu_backend.value()->prepare(set, settings).ok(), "reference prepares on CPU");
+            check(gpu_backend.value()->prepare(set, settings).ok(), "material prepares on Metal");
+            auto cpu_image = cpu_backend.value()->render(settings);
+            auto gpu_image = gpu_backend.value()->render(settings);
+            check(cpu_image.ok() && gpu_image.ok(), "CPU and Metal both render");
+            if (cpu_image.ok() && gpu_image.ok()) {
+                const auto& a = cpu_image.value().image.pixels;
+                const auto& b = gpu_image.value().image.pixels;
+                check(a.size() == b.size(), "both backends produce the same image size");
+                double sum_sq = 0.0;
+                std::size_t samples = 0;
+                if (a.size() == b.size()) {
+                    for (std::size_t i = 0; i < a.size(); ++i) {
+                        if (i % 4 == 3) continue;
+                        const double d = static_cast<double>(a[i]) - static_cast<double>(b[i]);
+                        sum_sq += d * d;
+                        ++samples;
+                    }
+                }
+                const double mse = samples > 0 ? sum_sq / static_cast<double>(samples) : 1.0;
+                const double psnr =
+                    mse <= 1e-9 ? 99.0 : 10.0 * std::log10((255.0 * 255.0) / mse);
+                char buffer[96];
+                std::snprintf(buffer, sizeof(buffer), "Metal matches CPU reference (PSNR %.1f dB >= 40)",
+                              psnr);
+                check(psnr >= 40.0, buffer);
+            }
+            auto again = gpu_backend.value()->render(settings);
+            check(again.ok() && gpu_image.ok() &&
+                      again.value().image.pixels == gpu_image.value().image.pixels,
+                  "Metal renders are bit-exact across runs");
+        } else {
+            std::printf("skip : Metal backend unavailable on this host\n");
+        }
+    }
+#endif
 
     if (g_failures == 0) {
         std::printf("\nall pipeline checks passed\n");

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "sbp/core/log.hpp"
+#include "material_textures.hpp"
 #include "sbp/render/backend.hpp"
 #include "sbp/render/image_io.hpp"
 
@@ -121,35 +122,14 @@ inline Vec3 env_color(const EnvRig& rig, const Vec3& dir, float lobe_scale) {
 
 // ----------------------------------------------------------------------------- material
 
-struct Slot {
-    const Texture2D* tex = nullptr;
-    int channel = -1;        // -1 = use R (or luminance for grey maps)
-    float scale = 1.0f;
-    bool flip_green = false;
-    bool valid() const noexcept { return tex != nullptr && !tex->empty(); }
-};
-
-struct ResolvedMaterial {
-    Slot base;
-    Slot normal;
-    Slot height;
-    Slot roughness;
-    Slot metallic;
-    Slot ao;
-    Slot emissive;
-    Slot specular;
-    bool specular_glossiness = false;
-    int loaded_textures = 0;
-    int failed_textures = 0;
-    std::vector<std::string> warnings;
-};
+using Slot = TextureSlot;
 
 float slot_scalar(const Slot& slot, float u, float v, float fallback) {
     if (!slot.valid()) return fallback;
     float c[4];
     slot.tex->sample(u, v, c);
     const float value = slot.channel >= 0 ? c[slot.channel] : c[0];
-    return clampf(value * slot.scale, 0.0f, 1.0f);
+    return clampf(value, 0.0f, 1.0f);
 }
 
 Vec3 slot_rgb(const Slot& slot, float u, float v, const Vec3& fallback) {
@@ -227,64 +207,9 @@ public:
                                       const RenderSettings& settings) override {
         (void)settings;
         material_ = material;
-        textures_.clear();
-        resolved_ = ResolvedMaterial{};
-
-        for (const auto& binding : material_.maps) {
-            if (binding.path.empty()) continue;
-            const std::string key = binding.path + "|" + to_string(binding.colorspace);
-            auto it = textures_.find(key);
-            if (it == textures_.end()) {
-                Texture2D texture;
-                std::string error;
-                if (texture.load(binding.path, binding.colorspace, error)) {
-                    ++resolved_.loaded_textures;
-                } else {
-                    ++resolved_.failed_textures;
-                    resolved_.warnings.push_back("texture-unreadable: " +
-                                                 binding.relative_path + " (" + error + ")");
-                }
-                it = textures_.emplace(key, std::move(texture)).first;
-            }
-            if (it->second.empty()) continue;
-
-            Slot slot;
-            slot.tex = &it->second;
-            if (binding.channel_mask == 0x3) {
-                slot.channel = 0;
-            } else if (binding.channel_mask == 0x2) {
-                slot.channel = 1;
-            } else if (binding.channel_mask == 0x4) {
-                slot.channel = 2;
-            } else if (binding.channel_mask == 0x8) {
-                slot.channel = 3;
-            }
-            if (binding.role == TextureRole::Normal) {
-                const std::string evidence = binding.evidence + binding.relative_path;
-                slot.flip_green = evidence.find("dx") != std::string::npos ||
-                                  evidence.find("directx") != std::string::npos;
-            }
-
-            Slot* target = nullptr;
-            switch (binding.role) {
-                case TextureRole::BaseColor: target = &resolved_.base; break;
-                case TextureRole::Normal: target = &resolved_.normal; break;
-                case TextureRole::Height: target = &resolved_.height; break;
-                case TextureRole::Roughness: target = &resolved_.roughness; break;
-                case TextureRole::Metallic: target = &resolved_.metallic; break;
-                case TextureRole::AmbientOcclusion: target = &resolved_.ao; break;
-                case TextureRole::Emissive: target = &resolved_.emissive; break;
-                case TextureRole::Specular: target = &resolved_.specular; break;
-                default: break;
-            }
-            // First loadable binding wins: maps are ordered (dedicated before packed).
-            if (target != nullptr && !target->valid()) *target = slot;
-        }
-        if (material_.model == MaterialModel::SpecularGlossiness) {
-            resolved_.specular_glossiness = true;
-        }
-        if (!resolved_.normal.valid() && resolved_.height.valid()) {
-            resolved_.warnings.push_back("normal-map-missing: using displacement bump");
+        std::string error;
+        if (!resolve_material_textures(material_, textures_, error)) {
+            return make_error(ErrorCode::IoError, error, material_.name);
         }
         return true;
     }
@@ -335,7 +260,7 @@ public:
         const float tiling = std::max(settings.tiling, 0.05f);
         const float exposure = std::pow(2.0f, settings.exposure);
 
-        const ResolvedMaterial& mat = resolved_;
+        const MaterialTextures& mat = textures_;
         const bool floor_on = settings.lighting.ground_plane;
 
         // Backdrop radiance: identical function for ray misses and for the far
@@ -409,7 +334,7 @@ public:
             Vec3 base = slot_rgb(mat.base, u, v, Vec3(0.72f, 0.72f, 0.72f));
             float metallic = slot_scalar(mat.metallic, u, v, 0.0f);
             float roughness = slot_scalar(mat.roughness, u, v, 0.55f);
-            if (mat.specular_glossiness) {
+            if (mat.spec_glossiness) {
                 const float gloss = slot_scalar(mat.roughness, u, v, 0.5f);
                 roughness = clampf(1.0f - gloss, 0.04f, 1.0f);
                 const Vec3 spec_tint = slot_rgb(mat.specular, u, v, Vec3(0.04f));
@@ -612,21 +537,19 @@ public:
         result.stats.gpu_ms = 0.0;
         result.stats.samples_rendered = static_cast<std::uint32_t>(grid * grid);
         result.stats.fell_back = false;
-        result.stats.warnings = resolved_.warnings;
+        result.stats.warnings = textures_.warnings;
         return result;
     }
 
     void release_material() override {
         textures_.clear();
-        resolved_ = ResolvedMaterial{};
     }
 
-    const ResolvedMaterial& resolved() const { return resolved_; }
+    const MaterialTextures& textures() const { return textures_; }
 
 private:
     MaterialSet material_;
-    std::unordered_map<std::string, Texture2D> textures_;
-    ResolvedMaterial resolved_;
+    MaterialTextures textures_;
 };
 
 std::unique_ptr<IRenderBackend> make_cpu_backend() {

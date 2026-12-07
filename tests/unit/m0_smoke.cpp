@@ -39,8 +39,9 @@ int main() {
     const auto backend = sbp::create_backend(sel);
     check(backend.ok(), "a render backend is instantiable (GPU-first, CPU fallback)");
     if (backend.ok()) {
-        check(std::string(backend.value()->name()) == "cpu",
-              "CPU backend is selected when no GPU backend is compiled in");
+        const std::string backend_name = backend.value()->name();
+        check(backend_name == "metal" || backend_name == "cpu",
+              "selection resolves to a compiled backend (GPU first, CPU fallback)");
     }
 
     const auto names = sbp::available_backends();

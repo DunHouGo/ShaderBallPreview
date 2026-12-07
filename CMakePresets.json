@@ -31,8 +31,8 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
-        "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
-        "SBP_ENABLE_VULKAN": "ON"
+        "SBP_ENABLE_VULKAN": "ON",
+        "SBP_ENABLE_METAL": "ON"
       }
     },
     {
@@ -47,10 +47,10 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
-        "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
         "SBP_ENABLE_VULKAN": "ON",
         "SBP_BUILD_PYTHON": "ON",
-        "SBP_BUILD_MCP": "ON"
+        "SBP_BUILD_MCP": "ON",
+        "SBP_ENABLE_METAL": "ON"
       }
     },
     {
@@ -62,7 +62,10 @@
         "lhs": "${hostSystemName}",
         "rhs": "Windows"
       },
-      "architecture": { "value": "x64", "strategy": "set" },
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "SBP_ENABLE_VULKAN": "ON"
@@ -77,7 +80,10 @@
         "lhs": "${hostSystemName}",
         "rhs": "Windows"
       },
-      "architecture": { "value": "x64", "strategy": "set" },
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "SBP_ENABLE_VULKAN": "ON",
@@ -97,22 +103,41 @@
     }
   ],
   "buildPresets": [
-    { "name": "macos-debug", "configurePreset": "macos-debug" },
-    { "name": "macos-release", "configurePreset": "macos-release" },
-    { "name": "windows-msvc-debug", "configurePreset": "windows-msvc-debug" },
-    { "name": "windows-msvc-release", "configurePreset": "windows-msvc-release" },
-    { "name": "bench", "configurePreset": "bench" }
+    {
+      "name": "macos-debug",
+      "configurePreset": "macos-debug"
+    },
+    {
+      "name": "macos-release",
+      "configurePreset": "macos-release"
+    },
+    {
+      "name": "windows-msvc-debug",
+      "configurePreset": "windows-msvc-debug"
+    },
+    {
+      "name": "windows-msvc-release",
+      "configurePreset": "windows-msvc-release"
+    },
+    {
+      "name": "bench",
+      "configurePreset": "bench"
+    }
   ],
   "testPresets": [
     {
       "name": "macos-release",
       "configurePreset": "macos-release",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "windows-msvc-release",
       "configurePreset": "windows-msvc-release",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }

@@ -27,6 +27,11 @@ option(SBP_BUILD_TESTS    "Build unit and integration tests"      ON)
 option(SBP_BUILD_BENCH    "Build micro benchmarks"                OFF)
 option(SBP_ENABLE_VULKAN  "Enable the Vulkan/MoltenVK backend"    OFF)
 option(SBP_WITH_EXR       "Decode EXR textures when OpenEXR is found" ON)
+if(APPLE)
+    option(SBP_ENABLE_METAL "Build the Metal compute backend (Apple GPUs)" ON)
+else()
+    set(SBP_ENABLE_METAL OFF)
+endif()
 option(SBP_WERROR         "Treat warnings as errors"              OFF)
 
 # ---------------------------------------------------------------- git revision
@@ -64,6 +69,36 @@ if(SBP_WITH_EXR)
     endif()
 endif()
 
+# ---------------------------------------------------------------- optional Metal
+# The Metal backend is fake-free: it compiles the embedded MSL at startup, so the
+# offline Metal toolchain component is not required to build or run.
+set(SBP_METAL_SOURCES "")
+set(SBP_HAVE_METAL OFF)
+if(APPLE AND SBP_ENABLE_METAL)
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 23)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+
+    set(SBP_METAL_GEN_DIR "${CMAKE_BINARY_DIR}/generated")
+    set(SBP_METAL_SOURCE_HEADER "${SBP_METAL_GEN_DIR}/pbr_preview_source.h")
+    add_custom_command(
+        OUTPUT "${SBP_METAL_SOURCE_HEADER}"
+        COMMAND ${CMAKE_COMMAND}
+                "-DSBP_PARAMS_HEADER=${PROJECT_SOURCE_DIR}/shaders/metal/pbr_params.h"
+                "-DSBP_KERNEL=${PROJECT_SOURCE_DIR}/shaders/metal/pbr_preview.metal"
+                "-DOUTPUT=${SBP_METAL_SOURCE_HEADER}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/EmbedMetal.cmake"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/metal/pbr_params.h"
+                "${PROJECT_SOURCE_DIR}/shaders/metal/pbr_preview.metal"
+                "${PROJECT_SOURCE_DIR}/cmake/EmbedMetal.cmake"
+        COMMENT "Embedding Metal shader source"
+        VERBATIM)
+
+    list(APPEND SBP_METAL_SOURCES src/render/metal_backend.mm "${SBP_METAL_SOURCE_HEADER}")
+    set(SBP_HAVE_METAL ON)
+    message(STATUS "Metal backend: enabled (runtime shader compilation)")
+endif()
+
 # ---------------------------------------------------------------- core library
 find_package(Threads REQUIRED)
 
@@ -78,8 +113,10 @@ add_library(sbp_core STATIC
     src/render/backend_registry.cpp
     src/render/cpu_backend.cpp
     src/render/image_io.cpp
+    src/render/material_textures.cpp
     src/batch/batch.cpp
     ${SBP_EXR_SOURCES}
+    ${SBP_METAL_SOURCES}
 )
 
 target_include_directories(sbp_core
@@ -99,6 +136,16 @@ target_link_libraries(sbp_core PUBLIC Threads::Threads)
 if(SBP_HAVE_OPENEXR)
     target_link_libraries(sbp_core PRIVATE OpenEXR::OpenEXR)
     target_compile_definitions(sbp_core PUBLIC SBP_HAVE_OPENEXR=1)
+endif()
+
+if(SBP_HAVE_METAL)
+    target_compile_definitions(sbp_core PUBLIC SBP_HAVE_METAL=1)
+    target_include_directories(sbp_core PRIVATE
+        "${PROJECT_SOURCE_DIR}/shaders/metal"
+        "${SBP_METAL_GEN_DIR}")
+    target_link_libraries(sbp_core PRIVATE "-framework Metal" "-framework Foundation")
+    set_source_files_properties(src/render/metal_backend.mm
+        PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 
 if(MSVC)
