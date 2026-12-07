@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: MIT
+//
+// Batch engine contract tests (M3):
+//   - every material produces exactly one result entry
+//   - one broken material never cancels the rest (continue_on_error)
+//   - with continue_on_error = false, unscheduled items are reported, not lost
+//   - a second run skips 100% of completed outputs, and only complete ones
+//   - a truncated leftover output is re-rendered instead of skipped
+
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "sbp/api.hpp"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool condition, const std::string& what) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL: %s\n", what.c_str());
+        ++g_failures;
+    } else {
+        std::printf("ok   : %s\n", what.c_str());
+    }
+}
+
+sbp::MaterialSet make_set(const std::string& name) {
+    sbp::MaterialSet material;
+    material.name = name;
+    material.id = "id-" + name;
+    material.profile_id = "generic";
+    material.confidence = 1.0f;
+    return material;
+}
+
+sbp::MaterialSet make_set_with_map(const std::string& name, const std::string& path) {
+    sbp::MaterialSet material = make_set(name);
+    sbp::MapBinding binding;
+    binding.role = sbp::TextureRole::BaseColor;
+    binding.path = path;
+    binding.relative_path = fs::path(path).filename().string();
+    binding.colorspace = sbp::ColorSpace::Srgb;
+    binding.confidence = 1.0f;
+    material.maps.push_back(binding);
+    return material;
+}
+
+struct ProgressLog {
+    std::vector<std::size_t> done;
+    std::vector<std::string> names;
+};
+
+}  // namespace
+
+int main() {
+    const fs::path work = fs::temp_directory_path() / "sbp_batch_test";
+    std::error_code ec;
+    fs::remove_all(work, ec);
+    fs::create_directories(work / "out", ec);
+
+    sbp::BatchSpec spec;
+    spec.settings.width = 64;
+    spec.settings.height = 64;
+    spec.settings.spp = 2;
+    spec.settings.lighting.ground_plane = false;
+    spec.output_dir = (work / "out").string();
+    spec.workers = 4;
+    spec.backend.preference = {"cpu"};
+
+    for (int i = 0; i < 28; ++i) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "set_%02d", i);
+        spec.materials.push_back(make_set(name));
+    }
+
+    // ---- happy path
+    ProgressLog log;
+    bool total_ok = true;
+    auto report = sbp::run_batch(spec, [&](std::size_t done, std::size_t total,
+                                           const sbp::BatchItemResult& item) {
+        log.done.push_back(done);
+        log.names.push_back(item.set_name);
+        if (total != spec.materials.size()) total_ok = false;
+    });
+    check(total_ok, "progress reports the total item count");
+    check(report.ok(), "batch run returns a report");
+    if (!report.ok()) return 1;
+    const auto& first = report.value();
+    check(first.items.size() == spec.materials.size(),
+          "every material produces exactly one result entry");
+    check(first.succeeded == spec.materials.size(), "all materials render");
+    check(first.failed == 0, "no failures on a healthy batch");
+    check(log.done.size() == spec.materials.size(), "progress fires once per material");
+    bool monotonic = true;
+    for (std::size_t i = 0; i < log.done.size(); ++i) {
+        if (log.done[i] != i + 1) monotonic = false;
+    }
+    check(monotonic, "progress counters are sequential (no interleaved callbacks)");
+    check(first.peak_rss_bytes > 0, "peak RSS is reported");
+    check(first.throughput_per_s > 0.0, "throughput is reported");
+
+    bool all_files_exist = true;
+    bool all_items_ok = true;
+    for (const auto& item : first.items) {
+        if (!item.ok || item.skipped) all_items_ok = false;
+        if (!fs::exists(item.output_path)) all_files_exist = false;
+        if (item.stats.backend != "cpu") all_items_ok = false;
+    }
+    check(all_items_ok, "each item records the backend that rendered it");
+    check(all_files_exist, "each item wrote its output file");
+
+    // ---- resume: the second run must skip everything
+    auto second = sbp::run_batch(spec);
+    check(second.ok(), "second run returns a report");
+    if (second.ok()) {
+        check(second.value().skipped == spec.materials.size(), "second run skips 100% of outputs");
+        check(second.value().succeeded == 0, "second run renders nothing new");
+    }
+
+    // ---- a truncated leftover must be re-rendered, not skipped
+    {
+        const fs::path truncated = fs::path(first.items.front().output_path);
+        {
+            std::FILE* fh = std::fopen(truncated.string().c_str(), "wb");
+            if (fh != nullptr) {
+                std::fputs("bad", fh);
+                std::fclose(fh);
+            }
+        }
+        auto third = sbp::run_batch(spec);
+        bool rerendered = false;
+        if (third.ok()) {
+            for (const auto& item : third.value().items) {
+                if (item.output_path == truncated.string()) {
+                    rerendered = item.ok && !item.skipped;
+                }
+            }
+        }
+        check(rerendered, "a truncated PNG is re-rendered instead of skipped");
+    }
+
+    // ---- error isolation: 1 corrupt texture + 1 missing path among good sets
+    {
+        const fs::path corrupt = work / "corrupt.png";
+        {
+            std::FILE* fh = std::fopen(corrupt.string().c_str(), "wb");
+            if (fh != nullptr) {
+                std::fputs("this is not a png", fh);
+                std::fclose(fh);
+            }
+        }
+        sbp::BatchSpec mixed = spec;
+        mixed.output_dir = (work / "out_mixed").string();
+        mixed.max_in_flight = 0;
+        mixed.materials.clear();
+        for (int i = 0; i < 10; ++i) {
+            char name[32];
+            std::snprintf(name, sizeof(name), "good_%02d", i);
+            mixed.materials.push_back(make_set(name));
+        }
+        mixed.materials.push_back(make_set_with_map("corrupt_map", corrupt.string()));
+        mixed.materials.push_back(
+            make_set_with_map("missing_map", (work / "nope" / "gone.png").string()));
+
+        auto mixed_report = sbp::run_batch(mixed);
+        check(mixed_report.ok(), "mixed batch returns a report");
+        if (mixed_report.ok()) {
+            const auto& r = mixed_report.value();
+            check(r.items.size() == mixed.materials.size(),
+                  "failed materials still appear in the report");
+            check(r.succeeded == 10, "the ten healthy materials succeed despite two bad ones");
+            check(r.failed == 2, "both broken materials are reported as failures");
+            bool has_codes = true;
+            for (const auto& item : r.items) {
+                if (!item.ok && item.error.ok()) has_codes = false;
+            }
+            check(has_codes, "every failure carries an error code and message");
+        }
+    }
+
+    // ---- stop-on-error: no material may vanish from the report
+    {
+        sbp::BatchSpec strict = spec;
+        strict.output_dir = (work / "out_strict").string();
+        strict.continue_on_error = false;
+        strict.skip_existing = false;
+        strict.workers = 1;
+        strict.materials.clear();
+        strict.materials.push_back(
+            make_set_with_map("broken_first", (work / "nope" / "gone.png").string()));
+        for (int i = 0; i < 12; ++i) {
+            char name[32];
+            std::snprintf(name, sizeof(name), "late_%02d", i);
+            strict.materials.push_back(make_set(name));
+        }
+
+        auto strict_report = sbp::run_batch(strict);
+        check(strict_report.ok(), "stop-on-error batch returns a report");
+        if (strict_report.ok()) {
+            const auto& r = strict_report.value();
+            check(r.items.size() == strict.materials.size(),
+                  "stop-on-error still reports one entry per material");
+            std::size_t cancelled = 0;
+            std::size_t failed = 0;
+            for (const auto& item : r.items) {
+                if (item.ok) continue;
+                ++failed;
+                if (item.error.code == sbp::ErrorCode::Cancelled) ++cancelled;
+            }
+            check(failed == r.items.size(), "the run stops before the healthy tail");
+            check(cancelled == r.items.size() - 1,
+                  "unscheduled materials are marked Cancelled rather than dropped");
+        }
+    }
+
+    fs::remove_all(work, ec);
+    if (g_failures == 0) {
+        std::printf("\nall batch checks passed\n");
+        return 0;
+    }
+    std::fprintf(stderr, "\n%d check(s) failed\n", g_failures);
+    return 1;
+}

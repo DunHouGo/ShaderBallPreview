@@ -38,10 +38,8 @@ inline V3 operator+(V3 a, V3 b) { return make_v3(a.x + b.x, a.y + b.y, a.z + b.z
 inline V3 operator-(V3 a, V3 b) { return make_v3(a.x - b.x, a.y - b.y, a.z - b.z); }
 inline V3 operator*(V3 a, float s) { return make_v3(a.x * s, a.y * s, a.z * s); }
 inline V3 operator*(V3 a, V3 b) { return make_v3(a.x * b.x, a.y * b.y, a.z * b.z); }
-inline V3& operator+=(V3& a, V3 b) {
-    a = a + b;
-    return a;
-}
+// V3 has no operator+=: MSL 4 (macOS 26+) rejects unqualified reference types,
+// so accumulation is written explicitly below.
 inline float dot3(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 inline V3 cross3(V3 a, V3 b) {
     return make_v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
@@ -92,7 +90,7 @@ struct EnvRig {
     float rotation;
 };
 
-inline V3 env_rotate(const EnvRig& rig, V3 d) {
+inline V3 env_rotate(EnvRig rig, V3 d) {
     if (rig.rotation == 0.0f) return d;
     const float c = cos(-rig.rotation);
     const float s = sin(-rig.rotation);
@@ -106,13 +104,13 @@ inline V3 env_lobe(V3 d, V3 center, float width, float gain, V3 tint) {
     return tint * (gain * exp(-w * w));
 }
 
-inline V3 env_color(const EnvRig& rig, V3 dir, float lobe_scale) {
+inline V3 env_color(EnvRig rig, V3 dir, float lobe_scale) {
     const V3 d = env_rotate(rig, dir);
     const float t = smoothstepf(-0.55f, 0.95f, d.y);
     V3 base = mixv(make_v3(0.055f, 0.058f, 0.065f), make_v3(0.42f, 0.45f, 0.50f), t);
-    base += env_lobe(d, rig.key_dir, 0.34f, 9.0f, make_v3(1.0f, 0.94f, 0.86f)) * lobe_scale;
-    base += env_lobe(d, rig.fill_dir, 0.55f, 2.1f, make_v3(0.62f, 0.74f, 1.0f)) * lobe_scale;
-    base += env_lobe(d, rig.rim_dir, 0.30f, 2.6f, make_v3(1.0f, 0.86f, 0.72f)) * lobe_scale;
+    base = base + env_lobe(d, rig.key_dir, 0.34f, 9.0f, make_v3(1.0f, 0.94f, 0.86f)) * lobe_scale;
+    base = base + env_lobe(d, rig.fill_dir, 0.55f, 2.1f, make_v3(0.62f, 0.74f, 1.0f)) * lobe_scale;
+    base = base + env_lobe(d, rig.rim_dir, 0.30f, 2.6f, make_v3(1.0f, 0.86f, 0.72f)) * lobe_scale;
     return base;
 }
 
@@ -423,12 +421,13 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
                         shadow = smoothstepf(0.96f, 1.16f, d);
                     }
                 }
-                color += shade_direct(n_shade, view, l, key_radiance, diffuse, f0, direct_rough) *
-                         shadow;
+                color = color +
+                        shade_direct(n_shade, view, l, key_radiance, diffuse, f0, direct_rough) *
+                            shadow;
             }
-            color += shade_direct(n_shade, view, rig.fill_dir, fill_radiance, diffuse, f0,
-                                  min(direct_rough + 0.15f, 1.0f));
-            if (p.ambient > 0.0f) color += diffuse * p.ambient;
+            color = color + shade_direct(n_shade, view, rig.fill_dir, fill_radiance, diffuse, f0,
+                                         min(direct_rough + 0.15f, 1.0f));
+            if (p.ambient > 0.0f) color = color + diffuse * p.ambient;
 
             if (env_intensity > 0.0f) {
                 V3 irradiance;
@@ -455,7 +454,7 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
                 const V3 f = fresnel_schlick(f0, dot3(n_shade, view));
                 const V3 env_diffuse = irradiance * diffuse * env_intensity * ao;
                 const V3 env_spec = spec_env * f * env_intensity * mix(1.0f, ao, 0.65f);
-                color += env_diffuse + env_spec;
+                color = color + env_diffuse + env_spec;
             }
 
             if (hit_floor) {
@@ -463,14 +462,15 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
                 const float radial = sqrt(pt.x * pt.x + pt.z * pt.z);
                 const float contact = mix(0.35f, 1.0f, smoothstepf(1.02f, 2.4f, radial));
                 color = color * contact;
-                fade_sum += smoothstepf(2.2f, 6.0f, radial);
+                fade_sum = fade_sum + smoothstepf(2.2f, 6.0f, radial);
             }
 
-            if (s_emis.used) color += make_v3(s_emis.rgba.x, s_emis.rgba.y, s_emis.rgba.z);
+            if (s_emis.used)
+                color = color + make_v3(s_emis.rgba.x, s_emis.rgba.y, s_emis.rgba.z);
 
-            accum += color;
+            accum = accum + color;
             out_alpha = 1.0f;
-            alpha_sum += out_alpha;
+            alpha_sum = alpha_sum + out_alpha;
         }
     }
 

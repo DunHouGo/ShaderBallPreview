@@ -13,6 +13,16 @@ target_link_libraries(sbp_pipeline_tests PRIVATE sbp_core)
 target_compile_definitions(sbp_pipeline_tests PRIVATE
     SBP_REPO_DIR="${PROJECT_SOURCE_DIR}")
 
+add_executable(sbp_texture_tests unit/tiff_test.cpp)
+target_link_libraries(sbp_texture_tests PRIVATE sbp_core)
+target_compile_definitions(sbp_texture_tests PRIVATE
+    SBP_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data")
+
+add_executable(sbp_batch_tests unit/batch_test.cpp)
+target_link_libraries(sbp_batch_tests PRIVATE sbp_core)
+
 add_test(NAME sbp_smoke COMMAND sbp_tests)
 add_test(NAME sbp_pipeline COMMAND sbp_pipeline_tests)
+add_test(NAME sbp_texture COMMAND sbp_texture_tests)
+add_test(NAME sbp_batch COMMAND sbp_batch_tests)
 set_tests_properties(sbp_pipeline PROPERTIES TIMEOUT 120)

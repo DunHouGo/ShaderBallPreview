@@ -5,7 +5,7 @@ project(ShaderBallPreview
     VERSION 0.0.1
     DESCRIPTION "Lightweight GPU shader-ball preview generator for PBR texture sets"
     HOMEPAGE_URL "https://github.com/example/ShaderBallPreview"
-    LANGUAGES CXX)
+    LANGUAGES CXX C)
 
 # ---------------------------------------------------------------- global config
 set(CMAKE_CXX_STANDARD 23)
@@ -113,6 +113,9 @@ add_library(sbp_core STATIC
     src/render/backend_registry.cpp
     src/render/cpu_backend.cpp
     src/render/image_io.cpp
+    src/render/exr_tiny.cpp
+    src/render/tiff_io.cpp
+    ${PROJECT_SOURCE_DIR}/third_party/miniz/miniz.c
     src/render/environment.cpp
     src/render/material_textures.cpp
     src/batch/batch.cpp
@@ -126,11 +129,25 @@ target_include_directories(sbp_core
     PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
 
 # Vendored single-header libraries: SYSTEM so their warnings never gate our build.
-target_include_directories(sbp_core SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)
+target_include_directories(sbp_core SYSTEM PRIVATE
+    ${PROJECT_SOURCE_DIR}/third_party/stb
+    ${PROJECT_SOURCE_DIR}/third_party/tinyexr
+    ${PROJECT_SOURCE_DIR}/third_party/miniz)
 
 target_compile_definitions(sbp_core
     PUBLIC SBP_GIT_SHA="${SBP_GIT_SHA}"
+    PUBLIC SBP_HAVE_TINYEXR=1
+    PRIVATE MINIZ_NO_ARCHIVE_APIS MINIZ_NO_ARCHIVE_WRITING_APIS
     PRIVATE SBP_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
+
+# Vendored C sources are not held to our warning policy (miniz in particular).
+if(MSVC)
+    set_source_files_properties(${PROJECT_SOURCE_DIR}/third_party/miniz/miniz.c
+        PROPERTIES COMPILE_OPTIONS "/w")
+else()
+    set_source_files_properties(${PROJECT_SOURCE_DIR}/third_party/miniz/miniz.c
+        PROPERTIES COMPILE_OPTIONS "-w")
+endif()
 
 target_link_libraries(sbp_core PUBLIC Threads::Threads)
 

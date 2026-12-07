@@ -57,7 +57,8 @@ Result<DetectReport> detect_folder(const std::string& root, const DetectOptions&
 
 Result<PreviewResult> render_preview(const PreviewRequest& request,
                                      const BackendSelection& selection) {
-    auto backend = create_backend(selection);
+    std::string fallback_reason;
+    auto backend = create_backend(selection, &fallback_reason);
     if (!backend.ok()) return backend.error();
 
     auto prepared = backend.value()->prepare(request.material, request.settings);
@@ -67,11 +68,9 @@ Result<PreviewResult> render_preview(const PreviewRequest& request,
     if (!rendered.ok()) return rendered.error();
 
     PreviewResult result = std::move(rendered.value());
-    if (!selection.preference.empty() && selection.preference.front() != "cpu" &&
-        !backend.value()->is_gpu()) {
+    if (!backend.value()->is_gpu() && !fallback_reason.empty()) {
         result.stats.fell_back = true;
-        result.stats.fallback_reason =
-            "GPU backend not available in this build; rendered on the CPU backend";
+        result.stats.fallback_reason = fallback_reason;
     }
 
     if (!request.output_path.empty()) {

@@ -1,0 +1,60 @@
+{
+  "platform": "macos-arm64",
+  "hardware": "Apple M4",
+  "date": "2026-12-08",
+  "render": {
+    "512x512@16spp_gpu_ms": 7.8,
+    "512x512@64spp_gpu_ms": 17.9,
+    "1024x1024@32spp_gpu_ms": 19.1,
+    "256x256@32spp_cpu_wall_ms": 29.4,
+    "gpu_cpu_psnr_db": {
+      "full_512": 67.0,
+      "test_96": 44.0,
+      "env_96": 41.0
+    }
+  },
+  "batch": {
+    "sets": 1000,
+    "width": 512,
+    "spp": 16,
+    "workers": 4,
+    "max_in_flight": 2,
+    "texture_px": 64,
+    "total_ms": 10389.0,
+    "throughput_per_s": 96.26,
+    "peak_rss_bytes": 45088768,
+    "resume_skipped": 1000,
+    "resume_wall_s": 0.2
+  },
+  "batch_512px_textures": {
+    "sets": 200,
+    "width": 512,
+    "spp": 16,
+    "workers": 4,
+    "throughput_per_s": 58.35,
+    "peak_rss_bytes": 106954752
+  },
+  "in_flight_scaling_512px": {
+    "1": {
+      "throughput_per_s": 30.2,
+      "peak_rss_bytes": 66060288
+    },
+    "2": {
+      "throughput_per_s": 58.7,
+      "peak_rss_bytes": 102760448
+    },
+    "4": {
+      "throughput_per_s": 101.3,
+      "peak_rss_bytes": 191889408
+    }
+  },
+  "artifact": {
+    "lite_bytes_stripped": 699776,
+    "release_binary_bytes": 1132928,
+    "release_extra_dylibs_bytes": 6700000
+  },
+  "tests": {
+    "ctest": 4,
+    "tiff_fixtures": 9
+  }
+}

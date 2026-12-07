@@ -25,7 +25,7 @@ enum class BgMode : std::uint8_t { Transparent = 0, Gradient, Solid };
 
 struct CameraSettings {
     float yaw_deg = 0.0f;
-    float pitch_deg = 9.0f;
+    float pitch_deg = 8.0f;
     float distance_scale = 1.0f;      // 1.0 = framing preset for the shader ball
     float fov_y_deg = 32.0f;
 };
@@ -56,7 +56,8 @@ struct LightingSettings {
 struct RenderSettings {
     std::uint32_t width = 512;
     std::uint32_t height = 512;
-    std::uint32_t spp = 16;           // supersampling samples per pixel (1..64)
+    std::uint32_t spp = 16;           // target samples per pixel; rounded to the nearest
+                                      // square grid (1/4/9/16/25/36/49/64) by the backends
     Tonemap tonemap = Tonemap::Aces;
     float exposure = 0.0f;            // in stops
     float tiling = 2.0f;              // UV repeat count over the sphere
@@ -125,8 +126,12 @@ struct BackendSelection {
     std::uint32_t gpu_index = 0;
 };
 
+/// Create a backend by preference order. When a GPU backend is compiled in but
+/// cannot be initialised (driver, shader compilation, device lost), the next
+/// preference is tried and CPU fallback is used when allowed. `fallback_reason`
+/// receives the reason for that degradation so callers can surface it.
 [[nodiscard]] Result<std::unique_ptr<IRenderBackend>> create_backend(
-    const BackendSelection& selection = {});
+    const BackendSelection& selection = {}, std::string* fallback_reason = nullptr);
 
 /// Enumerate backends that can actually be initialised on this machine.
 [[nodiscard]] std::vector<std::string> available_backends();

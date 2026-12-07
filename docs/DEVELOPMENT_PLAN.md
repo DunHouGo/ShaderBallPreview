@@ -59,14 +59,18 @@
 
 选择依据：批量场景的核心约束是"每套材质一份离屏图像"，不需要窗口系统；Vulkan 的离屏渲染路径在 Windows 与 macOS（经 MoltenVK）上行为一致，且 `IRenderBackend` 抽象使得后续替换为原生 Metal/D3D12 或自研 WebGPU 后端时不触碰上层。详见 `docs/adr/0001-render-backend.md`。
 
+> **2026-12-08 修订（ADR 0003）**：按"轻量 = 最终产物轻"的判据，macOS 改为**平台原生 Metal**
+> （系统框架，0 分发字节），Vulkan/MoltenVK 降为可选后端（loader/MoltenVK 需随包分发）。
+> 当前实现：macOS Metal + CPU；Windows 仍只有 CPU，D3D12 后端待接线。
+
 ### 2.2 依赖清单（刻意保持最小）
 
 | 依赖 | 用途 | 形态 | 阶段 |
 |------|------|------|------|
-| Vulkan SDK / MoltenVK | GPU 后端 | 系统或随包 | M2 |
+| Vulkan SDK / MoltenVK | GPU 后端（可选，macOS 已改用 Metal） | 系统或随包 | M2（可选） |
 | glslang / shaderc | 编译期把 GLSL 编成 SPIR-V | 构建期，产物内嵌 | M2 |
 | stb_image / stb_image_write | PNG/JPG 编解码 | 单头文件 | M1 |
-| tinyexr | EXR 读写（置换、HDR 环境） | 单头文件 | M2 |
+| tinyexr + miniz | EXR 读写（NONE/RLE/ZIP/ZIPS/PIZ/PXR24）与 Deflate | 单头文件 | M2（已完成） |
 | nlohmann/json | 侧车与 profile 解析 | 单头文件 | M1 |
 | pybind11 | Python 绑定 | 构建期 | M4 |
 | Google Benchmark | 微基准 | 仅 bench 目标 | M5 |
@@ -316,14 +320,15 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 |--------|------|------|
 | M0 | 完成 | 两平台构建配置、CI、API 契约、CTest 通过 |
 | M1 | 完成 | `sbp detect` 在 `examples/plank_flooring_04`（Poly Haven 1K）上识别 8 条绑定，profile=polyhaven，conf=1.00；侧车命中 0.68 ms/套（冷 20 ms/套） |
-| M2 | 部分 | **Metal GPU 后端完成**（Apple M4：纯色背景 512²/16spp **5.8 ms**，含影棚地面 17.8 ms，1024²/32spp 105 ms）；CPU 参考实现 512²/16spp 56 ms；与 CPU 一致性 PSNR 56–67 dB；Vulkan 未接线 |
-| M2.1 | 完成 | 可选 OpenEXR 接入（SBP_WITH_EXR），支持 DWAA/DWAB、tiled、Y 通道；示例 `nor_gl` / `rough` 直接参与着色；无 OpenEXR 时保留回退路径 |
-| M3 | 部分 | `sbp batch` 可用（worker 池、跳过已存在、JSON 报告）；1000 套规模未压测 |
-| M2.2 | 部分 | 图片格式：PNG/JPG/BMP/TGA/PSD/GIF/HDR/EXR 可读；TIFF 未覆盖 |
-| M2.3 | 部分 | Metal 着色器运行时编译（无需离线工具链），详见 ADR 0002；Vulkan 待接线 |
+| M2 | 完成（macOS） | Metal GPU 后端：512²/16spp **7.8 ms**、512²/64spp **17.9 ms**（预算 120 ms）、1024²/32spp 19.1 ms；CPU 参考实现 512²/16spp 29–110 ms；一致性 PSNR 41–67 dB；GPU 初始化失败自动降级 CPU（`fell_back` + `fallback_reason`），`SBP_DISABLE_GPU=1` 可强制走 CPU。Windows GPU（D3D12）未接线 |
+| M2.1 | 完成 | EXR 两级解码：内置 tinyexr（无依赖，NONE/RLE/ZIP/ZIPS/PIZ/PXR24）+ 可选 OpenEXR（DWAA/DWAB）；tiled、Y 通道、EXR 输出（fp32/ZIP） |
+| M2.2 | 完成（macOS） | 读取 PNG/JPG/BMP/TGA/PSD/GIF/HDR/TIFF/EXR；TIFF 内置解码（条带/瓦片、NONE/LZW/Deflate/PackBits、8/16-bit、float32、Predictor 2、灰度/RGB/调色板），LZW 用 libtiff 生成的大图交叉验证；KTX2 仍未覆盖 |
+| M2.3 | 完成（macOS） | Metal 着色器运行时编译（无需离线工具链），已适配 MSL 4 的地址空间规则；Vulkan 按 ADR 0003 降为可选 |
 | M2.4 | 完成 | 背景模式：纯色（按 sRGB 精确输出）/ 透明 alpha / 渐变，显示空间合成；地面改为 `--floor` 显式开启；背景快速路径与半精度纹理优化 |
 | M2.5 | 完成 | 等距柱状环境贴图（HDR/EXR/PNG，CPU 预滤波 mip + 32×16 辐照度，双后端共用）；细粒度灯光：主光色/尺寸、补光色、轮廓强度、平坦环境；环境模式 CPU/GPU 一致性 41–63 dB |
-| M4–M6 | 未开始 | — |
+| M2.6 | 完成 | tinyexr + miniz 内置：精简版 683 KB 且 0 个非系统 dylib，常见 ZIP/PIZ EXR 无需 OpenEXR |
+| M3 | 完成（macOS） | 1000 套 @512²/16spp 4 worker：10.4 s（**96 图/s**），1000 条结果齐全，峰值 RSS 43 MB；续跑 1000/1000 跳过；错误隔离与 `--stop-on-error` 的条目完整性有测试；`max_in_flight` 信号量、图片原子写、峰值 RSS 上报 |
+| M4–M6 | 未开始 | 预设暂不启用 PYTHON/MCP 目标（骨架未落地前会让 `cmake --preset` 失败） |
 
 偏差说明：M2 以 CPU 后端先行，是为了在没有 Vulkan SDK 的环境下先打通"识别→出图→参数调优"的闭环并用真实素材验证着色正确性；GPU 后端仍需按 ADR 0001 接线，验收预算不变。
 
@@ -391,7 +396,20 @@ M0 ─> M1 ──┬─> M2 ─> M3 ─┐
 
 注：以上为**立项预算**，M5 以实测数据校准；若实测偏差 > 20%，需在 M5 报告里给出取舍结论（降 spp / 降分辨率 / 改预过滤策略），不得静默放宽。
 
-已测参考值（M2 期，Apple M2 Pro，CPU 后端，8 线程）：512²×16spp = 105–113 ms；512²×24spp = 160–173 ms；256²×8spp = 54 ms。CPU 路径已接近单图 120 ms 预算，说明该预算对 GPU 后端而言偏保守，M5 可据实上调画质（更高 spp 或 1024² 默认）。
+已测参考值（M2/M3 期，Apple M4 + Metal，`stats.gpu_ms` 中位数）：
+
+| 指标 | 预算 | 实测 | 结论 |
+|------|------|------|------|
+| 单图稳态 512²/64spp | ≤ 120 ms | 17.9 ms | 6.7× 余量 |
+| 单图 512²/16spp | — | 7.8 ms | 默认配置 |
+| 单图 1024²/32spp | — | 19.1 ms | 等效采样量与 64spp@512² 相同 |
+| CPU 回退 256²/32spp | ≤ 1.5 s | 29 ms | 墙钟含解码 |
+| 批量吞吐 1000 套 | ≥ 10 图/s | 96 图/s（64px 贴图）；58 图/s（512px 贴图） | H-B 预算按 512²/4worker 定义 |
+| 峰值常驻内存（1000 套检测+渲染） | ≤ 512 MB | 43 MB（64px 贴图）/ 102 MB（512px 贴图） | — |
+| 精简版单文件 | ≤ 800 KB | 683 KB | 0 个非系统 dylib |
+| 完整版二进制 | ≤ 2 MB | 1.1 MB（+ OpenEXR 6.7 MB，可选） | — |
+
+M5 需在 H-B（RTX 3060）与 H-C（CI 4 vCPU）上补齐跨平台行；本表数据来自 Apple M4，仅代表 macOS 路径。
 
 ---
 

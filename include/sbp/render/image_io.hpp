@@ -14,8 +14,10 @@ namespace sbp {
 /// data maps) at load time, so the shading loop never repeats the colour decode.
 ///
 /// Decoder coverage: PNG (8/16-bit), JPEG, BMP, TGA, PSD, GIF via stb_image;
-/// Radiance HDR via stbi_loadf; EXR (any compression incl. DWAA/DWAB, scanline
-/// or tiled, RGB(A) or luminance) when built with OpenEXR (SBP_WITH_EXR).
+/// Radiance HDR via stbi_loadf; TIFF (strips/tiles, none/LZW/Deflate/PackBits,
+/// 8/16-bit, grey/RGB/RGBA) via the built-in reader; EXR via the built-in
+/// tinyexr (ZIP family) with an OpenEXR fallback for DWAA/DWAB when built with
+/// SBP_WITH_EXR.
 struct Texture2D {
     int width = 0;
     int height = 0;

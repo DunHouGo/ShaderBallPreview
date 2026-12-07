@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "sbp/api.hpp"
+#include "sbp/render/image_io.hpp"
 
 namespace fs = std::filesystem;
 
@@ -33,6 +34,44 @@ void check(bool condition, const std::string& what) {
     } else {
         std::printf("ok   : %s\n", what.c_str());
     }
+}
+
+std::uint64_t fnv1a(const std::vector<std::uint8_t>& bytes) {
+    std::uint64_t hash = 0xcbf29ce484222325ull;
+    for (std::uint8_t b : bytes) {
+        hash ^= b;
+        hash *= 0x100000001b3ull;
+    }
+    return hash;
+}
+
+bool read_file(const fs::path& path, std::vector<std::uint8_t>& out) {
+    std::FILE* fh = std::fopen(path.string().c_str(), "rb");
+    if (fh == nullptr) return false;
+    out.clear();
+    std::uint8_t buffer[4096];
+    std::size_t read = 0;
+    while ((read = std::fread(buffer, 1, sizeof(buffer), fh)) > 0) {
+        out.insert(out.end(), buffer, buffer + read);
+    }
+    std::fclose(fh);
+    return true;
+}
+
+/// PSNR between an 8-bit RGBA render and a decoded reference image (alpha excluded).
+double psnr_rgba8(const std::vector<std::uint8_t>& pixels, const sbp::Texture2D& reference) {
+    if (reference.width * reference.height * 4u != pixels.size()) return 0.0;
+    double sum_sq = 0.0;
+    std::size_t samples = 0;
+    for (std::size_t i = 0; i < pixels.size(); ++i) {
+        if (i % 4u == 3u) continue;
+        const double expected = static_cast<double>(reference.data[i]) * 255.0;
+        const double d = static_cast<double>(pixels[i]) - expected;
+        sum_sq += d * d;
+        ++samples;
+    }
+    const double mse = samples > 0 ? sum_sq / static_cast<double>(samples) : 1.0;
+    return mse <= 1e-9 ? 99.0 : 10.0 * std::log10(65025.0 / mse);
 }
 
 }  // namespace
@@ -278,6 +317,99 @@ int main() {
         }
     }
 #endif
+
+    // ---- determinism: identical inputs must produce byte-identical PNGs (A10)
+    {
+        sbp::RenderSettings settings;
+        settings.width = 96;
+        settings.height = 96;
+        settings.spp = 4;
+        settings.lighting.ground_plane = true;
+
+        for (const std::string name : {"cpu", "metal"}) {
+            if (name == "metal" && sbp::available_backends().size() < 2) {
+                std::printf("skip : Metal determinism (backend unavailable)\n");
+                continue;
+            }
+            sbp::BackendSelection selection;
+            selection.preference = {name};
+            selection.allow_cpu_fallback = name == "cpu";
+            std::vector<std::uint64_t> hashes;
+            bool ok = true;
+            const fs::path tmp = fs::temp_directory_path() / "sbp_determinism";
+            std::error_code ec;
+            fs::create_directories(tmp, ec);
+            for (int run = 0; run < 10; ++run) {
+                sbp::PreviewRequest request;
+                request.material = set;
+                request.settings = settings;
+                request.output_path = (tmp / (name + "_" + std::to_string(run) + ".png")).string();
+                auto result = sbp::render_preview(request, selection);
+                std::vector<std::uint8_t> bytes;
+                if (!result.ok() || !read_file(request.output_path, bytes)) {
+                    ok = false;
+                    break;
+                }
+                hashes.push_back(fnv1a(bytes));
+                fs::remove(request.output_path, ec);
+            }
+            bool identical = ok && !hashes.empty();
+            for (std::uint64_t hash : hashes) {
+                if (hash != hashes.front()) identical = false;
+            }
+            char buffer[128];
+            std::snprintf(buffer, sizeof(buffer), "%s: 10 identical inputs give byte-identical PNGs",
+                          name.c_str());
+            check(identical, buffer);
+        }
+    }
+
+    // ---- golden image regression on the CPU reference renderer
+    {
+        const fs::path golden_path =
+            fs::path(SBP_REPO_DIR) / "tests" / "data" / "golden" / "cpu_plank_128_8.png";
+#if defined(_WIN32)
+        // The golden was rendered on macOS; a cross-platform golden baseline is
+        // part of M5. Skipping here keeps the Windows job honest instead of red.
+        std::printf("skip : golden image check is macOS-only until M5\n");
+#else
+        sbp::Texture2D golden;
+        std::string golden_error;
+        if (!golden.load(golden_path.string(), sbp::ColorSpace::Raw, golden_error)) {
+            std::printf("skip : golden image missing (%s)\n", golden_error.c_str());
+        } else {
+            sbp::RenderSettings settings;
+            settings.width = 128;
+            settings.height = 128;
+            settings.spp = 8;
+            settings.lighting.ground_plane = false;
+            settings.background = sbp::BgMode::Solid;
+
+            sbp::BackendSelection selection;
+            selection.preference = {"cpu"};
+            sbp::PreviewRequest request;
+            request.material = set;
+            request.settings = settings;
+            request.output_path = (fs::path(SBP_REPO_DIR) / "out" / "test_golden_render.png").string();
+            auto result = sbp::render_preview(request, selection);
+            auto again = sbp::render_preview(request, selection);
+            if (result.ok() && again.ok()) {
+                check(result.value().image.pixels == again.value().image.pixels,
+                      "golden render is stable in-process");
+            }
+            if (!result.ok()) {
+                check(false, "golden render succeeds");
+            } else {
+                const double psnr = psnr_rgba8(result.value().image.pixels, golden);
+                char buffer[160];
+                std::snprintf(buffer, sizeof(buffer),
+                              "CPU render matches golden cpu_plank_128_8.png (PSNR %.1f dB >= 40)",
+                              psnr);
+                check(psnr >= 40.0, buffer);
+            }
+        }
+#endif
+    }
 
     if (g_failures == 0) {
         std::printf("\nall pipeline checks passed\n");

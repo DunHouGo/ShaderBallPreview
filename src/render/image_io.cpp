@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
+#include <atomic>
 #include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -10,9 +12,12 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-#if defined(SBP_HAVE_OPENEXR)
+#if defined(SBP_HAVE_TINYEXR)
+#include "exr_io.hpp"
+#elif defined(SBP_HAVE_OPENEXR)
 #include "exr_io.hpp"
 #endif
+#include "tiff_io.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -50,21 +55,28 @@ bool Texture2D::load(const std::string& path, ColorSpace colorspace, std::string
     const std::string ext = extension_of(path);
 
     if (ext == ".exr") {
-#if defined(SBP_HAVE_OPENEXR)
-        std::string exr_error;
-        if (sbp::detail::load_exr_texture(path, *this, exr_error)) return true;
-        error = exr_error;
-        return false;
-#else
-        error = "EXR decoding is disabled in this build; rebuild with OpenEXR "
-                "(see docs/USAGE.md) or convert the map to PNG/JPG";
-        return false;
+        // tinyexr first: it needs no runtime dependency and covers the ZIP/PIZ
+        // family. Files it cannot handle (DWAA/DWAB, multipart, deep) fall
+        // through to OpenEXR when that decoder is linked in.
+        std::string tiny_error;
+#if defined(SBP_HAVE_TINYEXR)
+        if (sbp::detail::load_exr_with_tinyexr(path, *this, tiny_error)) return true;
 #endif
+#if defined(SBP_HAVE_OPENEXR)
+        std::string openexr_error;
+        if (sbp::detail::load_exr_texture(path, *this, openexr_error)) return true;
+        error = "EXR decode failed (tinyexr: " + tiny_error + "; OpenEXR: " + openexr_error + ")";
+#else
+        error = "EXR decode failed (" + tiny_error +
+                "); this build has no OpenEXR, which is required for DWAA/DWAB "
+                "(see docs/USAGE.md §7)";
+#endif
+        return false;
     }
 
     if (ext == ".tif" || ext == ".tiff") {
-        error = "TIFF is not supported by the built-in decoder; convert to PNG or EXR";
-        return false;
+        // TIFF is linear/raw data: no sRGB decode, same as EXR.
+        return sbp::detail::load_tiff_texture(path, *this, error);
     }
 
     if (ext == ".hdr") {
@@ -242,21 +254,50 @@ Result<bool> write_image(const ImageBuffer& image, const std::string& path) {
     const std::string ext = extension_of(path);
     const int w = static_cast<int>(image.width);
     const int h = static_cast<int>(image.height);
+
+    // Encode to a sibling temporary file and rename it into place. A crash or a
+    // full disk then leaves either the previous preview or nothing, never a
+    // truncated PNG that a resumed batch would happily skip as "already done".
+    static std::atomic<std::uint64_t> counter{0};
+    const std::string temp_path =
+        path + ".tmp" + std::to_string(counter.fetch_add(1)) + ext;
+
     int ok = 0;
+    std::string encode_error;
     if (ext == ".png") {
-        ok = stbi_write_png(path.c_str(), w, h, 4, image.pixels.data(), w * 4);
+        ok = stbi_write_png(temp_path.c_str(), w, h, 4, image.pixels.data(), w * 4);
     } else if (ext == ".jpg" || ext == ".jpeg") {
-        ok = stbi_write_jpg(path.c_str(), w, h, 4, image.pixels.data(), 92);
+        ok = stbi_write_jpg(temp_path.c_str(), w, h, 4, image.pixels.data(), 92);
     } else if (ext == ".exr") {
+#if defined(SBP_HAVE_TINYEXR)
+        if (!sbp::detail::write_exr_rgba8(image, temp_path, encode_error)) {
+            std::error_code remove_ec;
+            std::filesystem::remove(temp_path, remove_ec);
+            return make_error(ErrorCode::IoError, "EXR encode failed: " + encode_error, path);
+        }
+        ok = 1;
+#else
         return make_error(ErrorCode::Unsupported,
-                          "EXR output is not implemented; use .png or .jpg", path);
+                          "EXR output requires the built-in tinyexr encoder", path);
+#endif
     } else if (ext == ".bmp") {
-        ok = stbi_write_bmp(path.c_str(), w, h, 4, image.pixels.data());
+        ok = stbi_write_bmp(temp_path.c_str(), w, h, 4, image.pixels.data());
     } else {
         return make_error(ErrorCode::Unsupported, "unknown output extension '" + ext + "'", path);
     }
+
+    std::error_code ec;
     if (ok == 0) {
+        std::filesystem::remove(temp_path, ec);
         return make_error(ErrorCode::IoError, "image encode/write failed", path);
+    }
+    std::filesystem::rename(temp_path, path, ec);
+    if (ec) {
+        std::error_code remove_ec;
+        std::filesystem::remove(temp_path, remove_ec);
+        return make_error(ErrorCode::IoError, "cannot move the encoded image into place: " +
+                                                  ec.message(),
+                          path);
     }
     return true;
 }

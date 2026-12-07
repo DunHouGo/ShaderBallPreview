@@ -12,15 +12,20 @@ C++23 实现，覆盖 Windows 与 macOS；提供 CLI，规划中提供 Python �
 
 ## 状态
 
-**M2 进行中**：识别、侧车缓存、单图/批量渲染、灯光与背景控制均已可用。渲染默认走 **Metal GPU 后端**，纯色背景 512²/16spp 实测 **≈ 6 ms**（含影棚地面 18 ms）；无 GPU 或非 macOS 时自动降级 CPU。Vulkan/MoltenVK 后端待接线。
+**M2 / M3 完成（macOS）**：识别、侧车缓存、单图/批量渲染、灯光与背景、EXR（含 DWA）与 TIFF 解码均已可用。
+渲染默认走 **Metal GPU 后端**：512²/16spp **7.8 ms**、512²/64spp **17.9 ms**、1024²/32spp 19.1 ms；
+无 GPU、非 macOS 或 `SBP_DISABLE_GPU=1` 时自动降级 CPU 并记录原因。批量 1000 套实测 96 图/s。
+Windows 仅有 CPU 后端（D3D12 待接线）。
 
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
 | M0 | 仓库骨架、构建、CI、API 契约 | ✅ 完成 |
 | M1 | 识别内核 + `.pbr.json` 侧车 + `sbp detect` | ✅ 完成 |
-| M2 | 渲染后端：CPU 预览 + Metal GPU + 灯光参数 | 🟡 Metal/CPU 可用；Vulkan 待接线 |
-| M2.1 | EXR（DWA）读取，法线/粗糙度原生精度 | ⏳ 待做 |
-| M3 | 批量引擎 + 续跑 + `sbp batch` | 🟡 已可用（worker 池、跳过已存在、JSON 报告） |
+| M2 | 渲染后端：CPU + Metal GPU + 灯光参数 | ✅ 完成（macOS；Windows GPU 待接线） |
+| M2.1 | EXR 读取（内置 tinyexr + 可选 OpenEXR/DWA） | ✅ 完成 |
+| M2.2 | 贴图格式（含 TIFF、EXR 写出） | ✅ 完成（KTX2 未覆盖） |
+| M2.6 | 去掉 EXR 分发依赖（内置 tinyexr + miniz） | ✅ 完成（精简版 683 KB，0 依赖） |
+| M3 | 批量引擎 + 续跑 + `sbp batch` | ✅ 完成（1000 套 96 图/s，续跑 100% 跳过） |
 | M4 | Python 绑定 + MCP 工具 | ⏳ 待做 |
 | M5 | 基准测试与性能门禁 | ⏳ 待做 |
 | M6 | 打包与 v0.1.0 发布 | ⏳ 待做 |
@@ -49,11 +54,12 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify 
 
 | 形态 | 命令 | 体积 | 额外依赖 |
 |------|------|------|---------|
-| 精简版 | `cmake --preset macos-lite` | **564 KB**（strip 后） | 0 |
-| 完整版 | `cmake --preset macos-release` | 939 KB | OpenEXR 系 5 个 dylib ≈ 6.7 MB |
+| 精简版 | `cmake --preset macos-lite` | **683 KB**（strip 后） | 0 |
+| 完整版 | `cmake --preset macos-release` | 1.1 MB | OpenEXR 系 5 个 dylib ≈ 6.7 MB（仅 DWA 需要） |
 
-Metal 是系统框架、MSL 内嵌在二进制里（≈15 KB），渲染后端本身不产生分发字节；
-体积几乎完全由 OpenEXR 决定。取舍与后续计划见 [ADR 0003](docs/adr/0003-lightweight-artifact.md)。
+Metal 是系统框架、MSL 内嵌在二进制里（≈15 KB），渲染后端本身不产生分发字节。
+内置 tinyexr + miniz 覆盖了常见的 ZIP/ZIPS/PIZ EXR，所以精简版**能读 EXR 且无任何额外依赖**；
+只有 DWAA/DWAB 才需要 OpenEXR。取舍见 [ADR 0003](docs/adr/0003-lightweight-artifact.md)。
 
 ### 构建开关
 
@@ -61,16 +67,16 @@ Metal 是系统框架、MSL 内嵌在二进制里（≈15 KB），渲染后端�
 |------|------|------|
 | `SBP_BUILD_CLI` | ON | 生成 `sbp` 可执行体 |
 | `SBP_BUILD_TESTS` | ON | 冒烟测试 + 端到端管线测试 |
-| `SBP_ENABLE_VULKAN` | OFF | 启用 GPU 后端（M2 接线后生效） |
-| `SBP_WITH_EXR` | ON | 找到 OpenEXR 时启用 EXR 解码（DWA/DWAB 亦支持） |
+| `SBP_ENABLE_VULKAN` | OFF | Vulkan 后端（ADR 0003 后为可选路径，尚未接线） |
+| `SBP_WITH_EXR` | ON | 找到 OpenEXR 时启用 DWA/DWAB 解码（ZIP 系由内置 tinyexr 负责） |
 | `SBP_ENABLE_METAL` | ON（仅 Apple） | 构建 Metal 计算后端（运行时编译 MSL） |
-
-预设：`macos-release`（完整）、`macos-lite`（精简，无 EXR/测试/绑定）、
-`windows-msvc-release`、`windows-msvc-lite`、`bench`。
 | `SBP_BUILD_PYTHON` | OFF | pybind11 模块（M4） |
 | `SBP_BUILD_MCP` | OFF | MCP stdio 服务器（M4） |
 | `SBP_BUILD_BENCH` | OFF | 基准测试目标（M5） |
 | `SBP_WERROR` | OFF | 警告即错误（CI 开启） |
+
+预设：`macos-release`（完整）、`macos-lite`（精简：MinSizeRel + strip，无 OpenEXR/测试/绑定）、
+`windows-msvc-release`、`windows-msvc-lite`、`bench`。M4 之前预设不启用 `SBP_BUILD_PYTHON/MCP`。
 
 ---
 

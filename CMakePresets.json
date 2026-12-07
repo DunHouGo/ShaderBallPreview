@@ -48,8 +48,6 @@
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
         "SBP_ENABLE_VULKAN": "ON",
-        "SBP_BUILD_PYTHON": "ON",
-        "SBP_BUILD_MCP": "ON",
         "SBP_ENABLE_METAL": "ON"
       }
     },
@@ -100,9 +98,7 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "SBP_ENABLE_VULKAN": "ON",
-        "SBP_BUILD_PYTHON": "ON",
-        "SBP_BUILD_MCP": "ON"
+        "SBP_ENABLE_VULKAN": "ON"
       }
     },
     {

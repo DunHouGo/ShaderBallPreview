@@ -46,6 +46,9 @@ void print_usage() {
         "  --height <px>       Preview height (default 512)\n"
         "  --spp <n>           Samples per pixel, 1..64 (default 16)\n"
         "  --workers <n>       Batch worker threads (default: min(hw, 4))\n"
+        "  --max-in-flight <n> Materials prepared at once (default: 2, 0 = workers)\n"
+        "  --no-skip           Re-render even when the output file exists\n"
+        "  --stop-on-error     Stop scheduling after the first failure\n"
         "  --json              Machine-readable JSON on stdout\n"
         "  --quiet             Suppress per-set chatter\n"
         "\n"
@@ -98,6 +101,7 @@ struct Args {
     int height = 512;
     int spp = 16;
     int workers = 0;
+    int max_in_flight = 2;
     float key_azimuth = 40.0f;
     float key_elevation = 35.0f;
     float key_intensity = 1.5f;
@@ -121,6 +125,8 @@ struct Args {
     bool floor_explicit = false;
     bool refresh = false;
     bool no_cache = false;
+    bool no_skip = false;
+    bool stop_on_error = false;
     bool json = false;
     bool quiet = false;
 };
@@ -158,6 +164,8 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.spp = std::stoi(next("--spp"));
         } else if (a == "--workers") {
             args.workers = std::stoi(next("--workers"));
+        } else if (a == "--max-in-flight") {
+            args.max_in_flight = std::stoi(next("--max-in-flight"));
         } else if (a == "--key-azimuth") {
             args.key_azimuth = std::stof(next("--key-azimuth"));
         } else if (a == "--key-elevation") {
@@ -206,6 +214,10 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.refresh = true;
         } else if (a == "--no-cache") {
             args.no_cache = true;
+        } else if (a == "--no-skip") {
+            args.no_skip = true;
+        } else if (a == "--stop-on-error") {
+            args.stop_on_error = true;
         } else if (a == "--json") {
             args.json = true;
         } else if (a == "--quiet") {
@@ -494,6 +506,9 @@ int cmd_batch(const Args& args) {
     spec.settings = render_settings(args);
     spec.output_dir = args.out.empty() ? "renders" : args.out;
     spec.workers = static_cast<std::uint32_t>(std::max(args.workers, 0));
+    spec.max_in_flight = static_cast<std::size_t>(std::max(args.max_in_flight, 0));
+    spec.skip_existing = !args.no_skip;
+    spec.continue_on_error = !args.stop_on_error;
 
     bool explicit_backend = false;
     spec.backend = backend_selection(args, explicit_backend);
@@ -528,6 +543,8 @@ int cmd_batch(const Args& args) {
                  {"skipped", value.skipped},
                  {"total_ms", value.total_ms},
                  {"throughput_per_s", value.throughput_per_s},
+                 {"peak_rss_bytes", value.peak_rss_bytes},
+                 {"peak_vram_bytes", value.peak_vram_bytes},
                  {"items", items}};
         std::printf("%s\n", out.dump(2).c_str());
     } else {

@@ -1,18 +1,20 @@
 # 使用手册
 
-> 适用于 v0.0.1 当前实现：识别、侧车缓存、单图/批量渲染、灯光控制均已可用；GPU 后端尚未接线（自动降级 CPU）。
+> 适用于 v0.0.1 当前实现：识别、侧车缓存、单图/批量渲染、灯光控制、macOS Metal GPU 后端、批量续跑均已可用。
+> Windows 平台的 GPU 后端（D3D12）尚未接线，Windows 上走 CPU 后端。
 
 ---
 
 ## 1. 构建
 
 ```bash
-cmake --preset macos-release          # 或 windows-msvc-release
+cmake --preset macos-release          # 预设使用 Ninja；没有 Ninja 时见下
 cmake --build --preset macos-release
 ctest --test-dir out/build/macos-release --output-on-failure
 ```
 
-无 Ninja 时：
+预设需要 Ninja（`brew install ninja`，或 `python3 -m pip install --user ninja` 后把
+`~/.local/bin` 加入 PATH）。无 Ninja 时：
 
 ```bash
 cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release -DSBP_WERROR=ON
@@ -24,15 +26,18 @@ cmake --build out/verify -j
 两种产出形态：
 
 ```bash
-cmake --preset macos-lite && cmake --build --preset macos-lite   # 564 KB，无额外依赖（无 EXR）
-cmake --preset macos-release && cmake --build --preset macos-release  # 939 KB + OpenEXR 6.7 MB
+cmake --preset macos-lite && cmake --build --preset macos-lite   # 683 KB（strip 后），0 个非系统 dylib
+cmake --preset macos-release && cmake --build --preset macos-release  # 1.1 MB + OpenEXR 6.7 MB（可选）
 ```
 
-精简版对 EXR 绑定会给出 `texture-unreadable` 并回退（粗糙度取 `arm.G`、法线用置换凹凸）。
+两种形态的差别只在 DWA 压缩的 EXR：内置 tinyexr（+miniz）覆盖 NONE/RLE/ZIP/ZIPS/PIZ/PXR24，
+因此精简版**不需要任何额外依赖**也能读常见 EXR；只有 DWAA/DWAB 需要 OpenEXR。
+遇到 DWA 且未启用 OpenEXR 时，该绑定给出 `texture-unreadable` 并回退（粗糙度取 `arm.G`、法线用置换凹凸），
+生成流程不中断。
 
-依赖形态：OpenEXR 以动态库链接（`@rpath`），**本机运行无碍**；若要分发二进制，需随包带上
-`libOpenEXR*/libImath*` 或让目标机安装 OpenEXR，也可用 `-DSBP_WITH_EXR=OFF` 产出不依赖 EXR 的精简版。
-Metal 为系统框架，无额外分发成本。
+依赖形态：OpenEXR 以动态库链接（`@rpath`），此时若要分发二进制需随包带上
+`libOpenEXR*/libImath*`，或直接用 `-DSBP_WITH_EXR=OFF`（默认的精简版形态）。
+Metal 是系统框架，不产生分发字节。
 
 ---
 
@@ -89,9 +94,9 @@ sbp version               版本与构建信息
 
 | 选项 | 默认 | 说明 |
 |------|------|------|
-| `--out <path>` | `renders/<set>.png` | 可为文件或目录；扩展名决定格式（.png / .jpg） |
+| `--out <path>` | `renders/<set>.png` | 可为文件或目录；扩展名决定格式（.png / .jpg / .exr / .bmp） |
 | `--width` / `--height` | 512 / 512 | 输出尺寸 |
-| `--spp` | 16 | 每像素超采样数（1–64），内部按 `ceil(sqrt(spp))²` 网格抖动 |
+| `--spp` | 16 | 目标采样数（1–64），内部按 `round(sqrt(spp))²` 网格抖动：8 实际为 9、30 实际为 25，`--json` 的 `stats.samples` 给出真实值 |
 
 ### 灯光
 
@@ -163,7 +168,7 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 | 选项 | 默认 |
 |------|------|
 | `--camera-yaw <deg>` | 0 |
-| `--camera-pitch <deg>` | 9 |
+| `--camera-pitch <deg>` | 8 |
 | `--distance <f>` | 1.0（1.0 = 球体约占画面 72%） |
 
 ### 背景语义（重点）
@@ -183,22 +188,32 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 
 | 选项 | 说明 |
 |------|------|
-| `--backend metal｜cpu` | 缺省按 `vulkan → metal → cpu` 探测；显式指定不可用后端会直接报错 |
-| `--json` | 输出含 `stats.backend / device / cpu_ms / gpu_ms / fell_back / warnings` |
+| `--backend metal｜cpu` | 缺省按 `vulkan → metal → cpu` 探测；GPU 编译进来但初始化失败时自动降级 CPU 并记录原因 |
+| `--json` | 输出含 `stats.backend / device / cpu_ms / gpu_ms / fell_back / fallback_reason / warnings` |
+
+强制走 CPU（CI / 无显卡服务器）：
+
+```bash
+SBP_DISABLE_GPU=1 sbp render examples/plank_flooring_04 --out /tmp/cpu.png --json   # fell_back=true
+```
+
+显式 `--backend metal` 表示"必须 GPU"，此时不做降级；缺省选择才会降级。
 
 macOS 默认走 **Metal 计算后端**：无窗口、无交换链，统一内存直接回读；MSL 在启动时编译并缓存 pipeline。
 CPU 后端保留为参考实现与降级路径，两者共用同一套槽位解析与着色语义。
 
-实测（Apple M4，同一素材，512² @16spp）：
+实测（Apple M4，`examples/plank_flooring_04`，`--json` 的 `stats.gpu_ms` 中位数，6 次）：
 
 | 场景 | Metal | CPU |
 |------|-------|-----|
-| 纯色背景（默认，无地面） | **5.8 ms** | 56 ms |
-| 透明背景 | 3.7 ms | — |
-| 影棚（渐变 + 地面） | 17.8 ms | — |
-| 1024² @32spp（含地面） | 105 ms | 919 ms |
+| 512² @16spp，纯色背景（默认） | **7.8 ms** | 29 ms（墙钟，含贴图解码） |
+| 512² @64spp | **17.9 ms**（M2 预算 120 ms） | — |
+| 1024² @32spp | **19.1 ms** | — |
 | 进程冷启动（含着色器编译） | 0.18 s | — |
-| 批量 3 套 @512²，4 worker | 246 ms（12.2 图/s） | — |
+| 批量 1000 套 @512²/16spp，4 worker | 10.4 s（96 图/s） | — |
+
+注意 `sbp render` 的 `cpu_ms + gpu_ms` 是墙钟总量（含解码与上传）；只看 GPU 计算时间请读 `--json` 的
+`stats.gpu_ms`。
 
 性能优化记录（M2 → M2.4，同一机器同一素材）：
 
@@ -222,13 +237,40 @@ CPU 与 Metal 的画面一致性：512² 全图 PSNR 67 dB，测试内 96² PSNR
 sbp batch <library> --out renders/ --width 512 --spp 16 --workers 4
 ```
 
+| 选项 | 默认 | 说明 |
+|------|------|------|
+| `--workers <n>` | `min(hw, 4)` | worker 线程数，每线程独立后端实例 |
+| `--max-in-flight <n>` | 2 | 同时 prepare 的材质数（显存/内存保护）；`0` = 跟随 workers |
+| `--no-skip` | 关 | 即使目标文件已存在也重渲染 |
+| `--stop-on-error` | 关 | 首个失败后停止调度；未开始的任务标记为 `Cancelled`，仍逐条出现在报告里 |
+
 行为：
 
 - 先 `detect` 一次，再按 `filename_pattern`（默认 `{set_name}_{w}x{h}.png`）输出。
-- 每 worker 独立后端实例；`max_in_flight` 限制同时驻留材质数（显存保护）。
-- 单套失败只记录 `BatchItemResult{ok=false, error}`，不中断其余任务。
-- 目标文件已存在则跳过（`skipped`），支持断点续跑。
-- `--json` 输出 `succeeded / failed / skipped / total_ms / throughput_per_s` 与逐项明细。
+- 单套失败只记录 `BatchItemResult{ok=false, error}`，不中断其余任务；失败永不影响其余条目。
+- 目标文件存在**且形态完整**则跳过：PNG 会校验 8 字节签名，写盘先落临时文件再 rename，
+  因此崩溃不会留下"看似存在、其实截断"的缓存。
+- `--json` 输出 `succeeded / failed / skipped / total_ms / throughput_per_s / peak_rss_bytes /
+  peak_vram_bytes` 与逐项明细。
+
+### 1000 套实测（Apple M4）
+
+| 配置 | 结果 |
+|------|------|
+| 1000 套，64px 贴图 × 4，512²/16spp，4 worker | 10.4 s，**96 图/s**，峰值 RSS 43 MB |
+| 200 套，512px 贴图 × 4，512²/16spp，4 worker | 3.4 s，58 图/s，峰值 RSS 102 MB |
+| 续跑（第二次运行） | 1000/1000 全部 `skipped`，0 重渲，0.2 s |
+
+`max_in_flight` 的取舍（200 套 512px 贴图，4 worker）：
+
+| `--max-in-flight` | 吞吐 | 峰值 RSS |
+|---|---|---|
+| 1 | 30.2 图/s | 63 MB |
+| 2（默认） | 58.7 图/s | 98 MB |
+| 4 | 101.3 图/s | 183 MB |
+
+默认 2 偏保守（面向 2K 贴图 + 1.2 GB 显存预算）；Apple Silicon 统一内存下用
+`--max-in-flight 4` 或 `0` 可再快 1.7–1.9 倍。
 
 ---
 
@@ -248,12 +290,21 @@ sbp render path/to/set/textures/set.pbr.json --out preview.png
 
 | 项 | 支持 |
 |----|------|
-| 平台 | macOS 13+（arm64/x86_64）、Windows 10/11 x64 |
-| 读取 | PNG（8/16-bit）、JPEG、BMP、TGA、PSD、GIF、HDR、EXR* |
-| 输出 | PNG、JPG |
-| 暂不支持 | TIFF、KTX2 |
+| 平台 | macOS 13+（arm64/x86_64）、Windows 10/11 x64（Windows 走 CPU 后端） |
+| 读取 | PNG（8/16-bit）、JPEG、BMP、TGA、PSD、GIF、HDR、**TIFF**、EXR* |
+| 输出 | PNG、JPG、BMP、EXR |
+| 暂不支持 | KTX2 |
 
-\* EXR 需在构建时启用 OpenEXR（`SBP_WITH_EXR=ON`，默认开启，找到即用）。支持任意压缩（NONE/RLE/ZIP/ZIPS/PIZ/**DWAA/DWAB**）、扫描线或 tiled、RGB(A) 或仅 Y 通道。EXR 数据按线性读取，不做 sRGB 解码。
+\* EXR 读取分两级：内置 tinyexr（默认编译，无额外依赖）覆盖 NONE/RLE/ZIP/ZIPS/PIZ/PXR24；
+DWAA/DWAB 需要构建时找到 OpenEXR（`SBP_WITH_EXR=ON`，默认开启，找到即用）。两者都支持扫描线与 tiled、
+RGB(A) 或仅 Y 通道。EXR 数据按线性读取，不做 sRGB 解码。
+
+TIFF 读取（内置，无 libtiff 依赖）：条带或瓦片、chunky 布局；压缩 NONE / LZW / Deflate / PackBits；
+8/16-bit 无符号整型与 32-bit 浮点；Predictor 1/2；灰度（含 WhiteIsZero）/RGB/调色板。
+不支持 CMYK、YCbCr、JPEG-in-TIFF、CCITT 传真、分平面布局——这些会返回明确错误而不是错误解码。
+LZW 路径已用 macOS `sips`（libtiff）生成的大图交叉验证（覆盖 9→10→11 位码宽切换）。
+
+输出 EXR 是 fp32（ZIP 压缩），由内置 tinyexr 编码。
 
 ### 启用 EXR
 
@@ -270,14 +321,15 @@ sudo apt install libopenexr-dev libimath-dev   # Debian/Ubuntu
 cmake --preset macos-release
 ```
 
-未启用时行为：EXR 绑定仍会被识别并写入侧车，渲染阶段给出 `texture-unreadable` 警告并回退（粗糙度取 `arm.G`、法线用置换图做凹凸），生成流程不中断。
+未启用时行为：DWAA/DWAB 的 EXR 绑定仍会被识别并写入侧车，渲染阶段给出 `texture-unreadable`
+警告并回退（粗糙度取 `arm.G`、法线用置换图做凹凸），生成流程不中断；ZIP/ZIPS/PIZ 类 EXR 仍可正常解码。
 
 ---
 
 ## 8. 常见问题
 
 **Q：球体看起来像"糊"了一层？**
-A：先看控制台是否有 `texture-unreadable`——若 EXR 未被解码，法线会退化为置换凹凸。启用 OpenEXR 后重试（§7）。若法线图本身起伏很小（如平板木材 ±0.07），属于素材特征，可调 `--normal-strength 2.0` 观察。
+A：先看控制台是否有 `texture-unreadable`——若 EXR 未被解码，法线会退化为置换凹凸。若素材是 DWAA/DWAB，需启用 OpenEXR 后重试（§7）。若法线图本身起伏很小（如平板木材 ±0.07），属于素材特征，可调 `--normal-strength 2.0` 观察。
 
 **Q：贴图被识别成两套？**
 A：分辨率 token 未落在末尾（如 `2048_brick_albedo.png`）。命名规范要求分辨率在尾部，或直接 `--profile` 限定方言后重试。
@@ -286,4 +338,6 @@ A：分辨率 token 未落在末尾（如 `2048_brick_albedo.png`）。命名规
 A：专用图与打包图并存（如 `rough.exr` + `arm.jpg`）是设计行为，前者为主、后者为备；渲染器取第一个可读的。
 
 **Q：渲染很慢？**
-A：CPU 后端在 512²/16spp 约 100–170 ms（M2 Pro）；1024² 约 4 倍。GPU 后端接线后预期降到 30–80 ms。
+A：macOS 上默认走 Metal，512²/16spp 约 8 ms；CPU 后端在 512²/16spp 约 30–110 ms（视 CPU）。
+若 `--json` 显示 `backend=cpu`，检查是否设置了 `SBP_DISABLE_GPU`，或看 `fallback_reason`。
+批量慢先看 `--max-in-flight`（默认 2 会限制并发）与贴图分辨率。

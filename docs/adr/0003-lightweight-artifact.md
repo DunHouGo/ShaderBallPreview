@@ -88,3 +88,24 @@ Python 绑定（wheel）、MCP 服务器、基准工具都不进 CLI 产物：
 2. 需要浏览器内预览或分享链接 → 单独立项 WASM 构建，复用 `pbr` 与着色语义（不含 Metal 代码）。
 3. 内置 tinyexr 落地后，EXR 不再是体积瓶颈 → 可把 EXR 重新设为默认。
 4. 自研 WebGPU 渲染器进入主线 → 以可选后端接入，并重新测量 D3D12 与 WebGPU 的体积/性能比。
+
+## 实施结果（2026-12-08，M2.6 已落地）
+
+`SBP_WITH_EXR=ON` 不再等同于"必须装 OpenEXR"：解码改为两级，
+
+1. **内置 tinyexr + miniz**（默认编译，无外部依赖）：NONE / RLE / ZIP / ZIPS / PIZ / PXR24；
+2. **OpenEXR**（可选，找到即用）：仅当第一级失败时兜底，覆盖 DWAA/DWAB 等格式。
+
+重新测量的产物（Apple M4，Release / MinSizeRel + strip）：
+
+| 形态 | 体积 | 非系统 dylib | 能读的 EXR |
+|------|------|-------------|-----------|
+| `macos-lite`（`SBP_WITH_EXR=OFF`） | **683 KB** | 0 | NONE/RLE/ZIP/ZIPS/PIZ/PXR24 |
+| `macos-release`（找到 OpenEXR） | 1.1 MB | 5 个，6.7 MB | 上述 + DWAA/DWAB |
+
+代价与取舍：
+
+- tinyexr + miniz 给单文件增加约 130 KB（其中 miniz 裁掉归档 API 后 ≈ 26 KB），仍在 800 KB 门禁内；
+- 精简版从此能直接消费 DCC 导出的 ZIP 系 EXR，只有 DWA 素材需要完整版；
+- 因此"复查触发条件 3"已满足：EXR 不再是分发瓶颈，`SBP_WITH_EXR` 保持默认 ON（有则更好，无则不阻塞）。
+- 仍未覆盖：HTJ2K、multipart/deep EXR——遇到时由 OpenEXR 兜底或明确报错。
