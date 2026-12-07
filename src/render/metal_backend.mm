@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -36,6 +37,20 @@
 namespace sbp {
 
 namespace {
+
+/// One compiled library/pipeline per process: the batch engine creates one
+/// backend per worker, and MSL compilation is the dominant start-up cost.
+struct SharedPipeline {
+    std::mutex mutex;
+    id<MTLDevice> device = nil;
+    id<MTLLibrary> library = nil;
+    id<MTLComputePipelineState> pipeline = nil;
+};
+
+SharedPipeline& shared_pipeline() {
+    static SharedPipeline instance;
+    return instance;
+}
 
 constexpr int kSlotCount = SBP_SLOT_COUNT;
 constexpr int kUnusedSlot = -999;
@@ -68,6 +83,15 @@ public:
 
     Result<bool> init() {
         @autoreleasepool {
+            SharedPipeline& shared = shared_pipeline();
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            if (shared.device != nil && shared.device == device_ && shared.pipeline != nil) {
+                library_ = shared.library;
+                pipeline_ = shared.pipeline;
+                dummy_ = make_texture_1x1();
+                return true;
+            }
+
             NSError* error = nil;
             NSString* source = [NSString stringWithUTF8String:sbp::metal::kPbrPreviewMSL];
             if (source == nil) {
@@ -89,6 +113,10 @@ public:
                                   "Metal pipeline creation failed: " + ns_to_string(error), "metal");
             }
             dummy_ = make_texture_1x1();
+
+            shared.device = device_;
+            shared.library = library_;
+            shared.pipeline = pipeline_;
             return true;
         }
     }
