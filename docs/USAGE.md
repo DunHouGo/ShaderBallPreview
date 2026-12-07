@@ -88,26 +88,55 @@ sbp version               版本与构建信息
 
 | 选项 | 默认 | 对应参考查看器 |
 |------|------|----------------|
-| `--key-azimuth <deg>` | 40 | lightAngle（弧度）→ 换算为方位角 |
-| `--key-elevation <deg>` | 35 | lightHeight（-5..5）→ 换算为仰角 |
-| `--key-intensity <f>` | 1.5 | lightIntensity（0..10） |
-| `--fill-intensity <f>` | 0.3 | ambientIntensity（0..2），冷色补光 |
-| `--env-intensity <f>` | 1.0 | 环境（软箱）总倍率 |
-| `--env-rotation <deg>` | 0 | 环境与软箱绕 Y 旋转 |
+| `--key-azimuth <deg>` | 40 | 主光方位角 |
+| `--key-elevation <deg>` | 35 | 主光仰角 |
+| `--key-intensity <f>` | 1.5 | 主光强度（0..10） |
+| `--key-color <hex>` | FFF5E6 | 主光色（按 sRGB 输入，内部转线性） |
+| `--key-size <deg>` | 3 | 主光发光面角半径：加宽高光与阴影半影 |
+| `--fill-intensity <f>` | 0.3 | 补光强度 |
+| `--fill-color <hex>` | B8CFF2 | 补光色 |
+| `--rim-intensity <f>` | 1.0 | 轮廓软箱强度（仅解析式环境） |
+| `--ambient <f>` | 0 | 平坦环境项，直接加到漫反射 |
+| `--envmap <path>` | 空 | 等距柱状环境贴图（HDR/EXR/PNG），空则用解析式影棚 |
+| `--env-intensity <f>` | 1.0 | 环境总倍率 |
+| `--env-rotation <deg>` | 0 | 环境绕 Y 旋转（贴图与软箱同时旋转） |
 | `--exposure <stops>` | 0 | 曝光，`2^stops` 乘子 |
 | `--tonemap <name>` | aces | aces / agx / reinhard / linear |
 
-光照模型（解析式，非路径追踪）：
+### 光照模型：既不是面光源，也不是原生 HDR 管线
+
+两层叠加，都是"预览级近似"：
 
 ```
-L = BRDF_GGX(N,V,L_key) · keyRadiance              // 主光，含球体遮挡
-  + BRDF_GGX(N,V,L_fill) · fillRadiance             // 冷色补光，无遮挡
-  + IBL_diffuse(N) · albedo · AO                    // 环境漫反射
-  + envSpecular(reflect(-V,N), roughness) · F       // 环境镜面，按粗糙度模糊
-  + emissive
+L = GGX(N,V,L_key)  · keyColor  · keyIntensity   · shadow   // 方向光（delta），解析球体遮挡
+  + GGX(N,V,L_fill) · fillColor · fillIntensity             // 冷色补光，无遮挡
+  + irradiance(N)   · albedo · AO · envIntensity            // 环境漫反射
+  + envSpecular(R, roughness) · F  · envIntensity           // 环境镜面
+  + albedo · ambient                                       // 平坦环境（可选）
 ```
 
-环境为程序化影棚：竖直渐变 + 三个高斯软箱（主/补/轮廓）。`env-rotation` 旋转软箱方位，等价于旋转环境贴图。
+| 问题 | 现状 |
+|------|------|
+| 是面光源吗 | **不是**。主/补光是方向光（delta），没有对光源立体角做积分。`--key-size` 用「加宽粗糙度 + 加宽阴影半影」近似有限大小光源，高光与接触阴影会随之变软，但没有真实面光源的软阴影过渡 |
+| 是 HDR 环境吗 | 两种模式：**解析式影棚**（竖直渐变 + 三个高斯软箱，纯函数，无贴图）或 **等距柱状贴图**（`--envmap`，支持 HDR/EXR/PNG）。贴图路径会在 CPU 上预滤波成 box 降采样的 mip 链 + 32×16 辐照度图，属近似预滤波，不是 GGX 卷积 |
+| 有多次反弹/相互反射吗 | 没有。单次散射 + 环境近似 |
+| 支持 MIS / 重要性采样吗 | 没有。解析光与环境的直接相加，不做多次采样 |
+
+精度取舍：GPU 用 half 纹理与 `fastMath`，CPU 用 float 参考实现；两条路径一致性由测试守住（PSNR ≥ 35 dB，实测 41–63 dB）。
+
+### 使用 HDR 环境
+
+```bash
+# 仓库自带一张 1024×512 的等距柱状影棚图（CC0，由 tools/make_studio_env.py 生成）
+sbp render examples/plank_flooring_04 --envmap assets/envmaps/studio_equirect.png \
+    --env-rotation 30 --spp 16
+
+# 纯 IBL：关掉解析主光/补光，只让环境说话
+sbp render examples/plank_flooring_04 --envmap my_studio.exr \
+    --key-intensity 0 --fill-intensity 0 --env-intensity 1.6
+```
+
+贴图模式下 `--rim-intensity` 无效（软箱来自贴图本身）；`--key-*` 与 `--fill-*` 仍然叠加在环境之上，做"环境 + 补一盏主光"的混合布光。
 
 ### 材质与几何
 

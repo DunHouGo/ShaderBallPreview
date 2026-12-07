@@ -60,6 +60,10 @@ sbp render examples/plank_flooring_04 --out examples/out/white.png --bg-color F2
 # 影棚风格：渐变背景 + 地面接触阴影
 sbp render examples/plank_flooring_04 --out examples/out/studio.png --bg gradient --floor
 
+# 等距柱状环境贴图（仓库自带 CC0 影棚图），旋转 30°
+sbp render examples/plank_flooring_04 --out examples/out/hdr.png \
+    --envmap assets/envmaps/studio_equirect.png --env-rotation 30
+
 # 直接渲染已识别的 JSON 配置，跳过重新识别
 sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json \
     --out examples/out/from_config.png

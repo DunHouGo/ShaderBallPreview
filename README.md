@@ -77,7 +77,15 @@ sbp render examples/plank_flooring_04 --out renders/plank_white.png --bg-color F
 # 2d. 影棚风格：渐变背景 + 地面接触阴影
 sbp render examples/plank_flooring_04 --out renders/plank_studio.png --bg gradient --floor
 
-# 2e. 显式指定后端（CPU 可作为像素级参考）
+# 2e. HDR / 等距柱状环境贴图（仓库自带一张 CC0 影棚图）
+sbp render examples/plank_flooring_04 --out renders/plank_hdr.png \
+    --envmap assets/envmaps/studio_equirect.png --env-rotation 30 --spp 16
+
+# 2f. 细粒度灯光：主光色/尺寸、补光色、轮廓强度、平坦环境
+sbp render examples/plank_flooring_04 --out renders/plank_lit.png \
+    --key-color FFF1D6 --key-size 12 --fill-color 9FB8FF --rim-intensity 1.8 --ambient 0.05
+
+# 2g. 显式指定后端（CPU 可作为像素级参考）
 sbp render examples/plank_flooring_04 --out renders/plank_cpu.png --backend cpu
 
 # 3. 调整灯光：主光方位/仰角/强度、补光、环境旋转、曝光

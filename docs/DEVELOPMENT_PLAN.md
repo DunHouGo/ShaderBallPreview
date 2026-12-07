@@ -316,6 +316,7 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 | M2.2 | 部分 | 图片格式：PNG/JPG/BMP/TGA/PSD/GIF/HDR/EXR 可读；TIFF 未覆盖 |
 | M2.3 | 部分 | Metal 着色器运行时编译（无需离线工具链），详见 ADR 0002；Vulkan 待接线 |
 | M2.4 | 完成 | 背景模式：纯色（按 sRGB 精确输出）/ 透明 alpha / 渐变，显示空间合成；地面改为 `--floor` 显式开启；背景快速路径与半精度纹理优化 |
+| M2.5 | 完成 | 等距柱状环境贴图（HDR/EXR/PNG，CPU 预滤波 mip + 32×16 辐照度，双后端共用）；细粒度灯光：主光色/尺寸、补光色、轮廓强度、平坦环境；环境模式 CPU/GPU 一致性 41–63 dB |
 | M4–M6 | 未开始 | — |
 
 偏差说明：M2 以 CPU 后端先行，是为了在没有 Vulkan SDK 的环境下先打通"识别→出图→参数调优"的闭环并用真实素材验证着色正确性；GPU 后端仍需按 ADR 0001 接线，验收预算不变。
