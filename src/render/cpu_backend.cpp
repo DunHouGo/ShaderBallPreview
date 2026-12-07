@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "sbp/core/log.hpp"
+#include "environment.hpp"
 #include "material_textures.hpp"
 #include "sbp/render/backend.hpp"
 #include "sbp/render/image_io.hpp"
@@ -205,11 +206,29 @@ public:
 
     [[nodiscard]] Result<bool> prepare(const MaterialSet& material,
                                       const RenderSettings& settings) override {
-        (void)settings;
         material_ = material;
         std::string error;
         if (!resolve_material_textures(material_, textures_, error)) {
             return make_error(ErrorCode::IoError, error, material_.name);
+        }
+
+        // Environment maps are per-render settings, not per material; load once
+        // and keep it for the life of the backend instance.
+        const std::string& env_path = settings.lighting.envmap_path;
+        if (!env_path.empty() && env_path != env_loaded_path_) {
+            Environment loaded;
+            std::string env_error;
+            if (load_environment(env_path, loaded, env_error)) {
+                env_ = std::move(loaded);
+            } else {
+                env_.clear();
+                textures_.warnings.push_back("environment-unreadable: " + env_path + " (" +
+                                             env_error + ")");
+            }
+            env_loaded_path_ = env_path;
+        } else if (env_path.empty()) {
+            env_.clear();
+            env_loaded_path_.clear();
         }
         return true;
     }
@@ -252,10 +271,18 @@ public:
         rig.rim_dir = normalize(Vec3(rig.key_dir.z, 0.45f, -rig.key_dir.x));
         rig.rotation = radians(settings.lighting.env_rotation_deg);
 
-        const Vec3 key_radiance =
-            Vec3(1.0f, 0.96f, 0.90f) * (settings.lighting.key_intensity * 3.1f);
-        const Vec3 fill_radiance =
-            Vec3(0.72f, 0.81f, 0.95f) * (settings.lighting.fill_intensity * 1.6f);
+        const Vec3 key_radiance = Vec3(settings.lighting.key_color[0],
+                                       settings.lighting.key_color[1],
+                                       settings.lighting.key_color[2]) *
+                                  (settings.lighting.key_intensity * 3.1f);
+        const Vec3 fill_radiance = Vec3(settings.lighting.fill_color[0],
+                                        settings.lighting.fill_color[1],
+                                        settings.lighting.fill_color[2]) *
+                                   (settings.lighting.fill_intensity * 1.6f);
+        const float key_size = radians(std::max(settings.lighting.key_size_deg, 0.0f));
+        const float ambient = settings.lighting.ambient;
+        const bool use_env_map = env_.valid && !env_loaded_path_.empty();
+        const float env_rotation = radians(settings.lighting.env_rotation_deg);
         const float env_intensity = settings.lighting.env_intensity;
         const float tiling = std::max(settings.tiling, 0.05f);
         const float exposure = std::pow(2.0f, settings.exposure);
@@ -404,29 +431,59 @@ public:
                     if (t0 > 1e-4f) {
                         const Vec3 closest = p + l * b;
                         const float d = length(closest);
-                        shadow = smoothstepf(0.96f, 1.16f, d);
+                        shadow = smoothstepf(1.0f - 0.04f - key_size * 0.5f,
+                                             1.0f + 0.16f + key_size * 1.5f, d);
                     }
                 }
-                color += shade_direct(n_shade, view, l, key_radiance, diffuse, f0, roughness) * shadow;
+                    // A finite key size widens the highlight and the shadow penumbra
+                // without integrating over the source's solid angle.
+                const float rough_direct =
+                    std::sqrt(roughness * roughness + key_size * key_size * 0.25f);
+                color += shade_direct(n_shade, view, l, key_radiance, diffuse, f0, rough_direct) *
+                         shadow;
             }
             // Fill light, no shadow term (soft studio bounce).
             {
                 color += shade_direct(n_shade, view, rig.fill_dir, fill_radiance, diffuse, f0,
-                                      std::min(roughness + 0.15f, 1.0f));
+                                      std::min(std::sqrt(roughness * roughness +
+                                                         key_size * key_size * 0.25f) + 0.15f,
+                                               1.0f));
             }
+            if (ambient > 0.0f) color += diffuse * ambient;
 
             // Image-based terms.
             if (env_intensity > 0.0f) {
-                const Vec3 irradiance =
-                    mixv(env_color(rig, n_shade, 0.35f), Vec3(0.46f, 0.48f, 0.52f), 0.55f);
-                const Vec3 refl = reflect_dir(dir * -1.0f, n_shade);
-                const Vec3 sharp = env_color(rig, refl, env_intensity);
-                const Vec3 avg(0.46f, 0.48f, 0.52f);
-                const float blur = smoothstepf(0.34f, 0.96f, roughness);
-                const Vec3 spec_env = mixv(sharp, avg, blur) * env_intensity;
+                Vec3 irradiance;
+                Vec3 spec_env;
+                if (use_env_map) {
+                    // Rotate the lookup direction by -rotation so the map spins
+                    // with --env-rotation instead of the camera.
+                    const auto rotate = [&](const Vec3& v) {
+                        const float c = std::cos(-env_rotation);
+                        const float sn = std::sin(-env_rotation);
+                        return Vec3(v.x * c + v.z * sn, v.y, -v.x * sn + v.z * c);
+                    };
+                    const Vec3 n_rot = rotate(n_shade);
+                    float irr[3];
+                    env_.sample_irradiance(&n_rot.x, irr);
+                    irradiance = Vec3(irr[0], irr[1], irr[2]);
+
+                    const Vec3 refl_rot = rotate(reflect_dir(dir * -1.0f, n_shade));
+                    float spec[3];
+                    env_.sample_specular(&refl_rot.x, roughness, spec);
+                    spec_env = Vec3(spec[0], spec[1], spec[2]);
+                } else {
+                    irradiance = mixv(env_color(rig, n_shade, 0.35f), Vec3(0.46f, 0.48f, 0.52f),
+                                      0.55f);
+                    const Vec3 refl = reflect_dir(dir * -1.0f, n_shade);
+                    const Vec3 sharp = env_color(rig, refl, settings.lighting.rim_intensity);
+                    const Vec3 avg(0.46f, 0.48f, 0.52f);
+                    const float blur = smoothstepf(0.34f, 0.96f, roughness);
+                    spec_env = mixv(sharp, avg, blur);
+                }
                 const Vec3 f = fresnel_schlick(f0, dot(n_shade, view));
                 const Vec3 env_diffuse = irradiance * diffuse * env_intensity * ao;
-                const Vec3 env_spec = spec_env * f * mixf(1.0f, ao, 0.65f);
+                const Vec3 env_spec = spec_env * f * env_intensity * mixf(1.0f, ao, 0.65f);
                 color += env_diffuse + env_spec;
             }
 
@@ -603,6 +660,8 @@ public:
 
     void release_material() override {
         textures_.clear();
+        env_.clear();
+        env_loaded_path_.clear();
     }
 
     const MaterialTextures& textures() const { return textures_; }
@@ -610,6 +669,8 @@ public:
 private:
     MaterialSet material_;
     MaterialTextures textures_;
+    Environment env_;
+    std::string env_loaded_path_;
 };
 
 std::unique_ptr<IRenderBackend> make_cpu_backend() {

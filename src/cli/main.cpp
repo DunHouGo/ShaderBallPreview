@@ -53,7 +53,13 @@ void print_usage() {
         "  --key-azimuth <deg>   Key light azimuth, 0 = +X, 90 = +Z (default 40)\n"
         "  --key-elevation <deg> Key light elevation, -90..90     (default 35)\n"
         "  --key-intensity <f>   Key light intensity, 0..10       (default 1.5)\n"
-        "  --fill-intensity <f>  Cool fill intensity              (default 0.3)\n"
+        "  --key-color <hex>     Key light tint (linearised)      (default FFF5E6)\n"
+        "  --key-size <deg>      Key source angular radius        (default 3)\n"
+        "  --fill-intensity <f>  Fill intensity                   (default 0.3)\n"
+        "  --fill-color <hex>    Fill tint                        (default B8CFF2)\n"
+        "  --rim-intensity <f>   Rim softbox multiplier           (default 1.0)\n"
+        "  --ambient <f>         Flat ambient on the diffuse term (default 0)\n"
+        "  --envmap <path>       Equirect HDR/EXR/PNG environment (default analytic)\n"
         "  --env-intensity <f>   Image-based light multiplier     (default 1.0)\n"
         "  --env-rotation <deg>  Rotate the environment/lobes     (default 0)\n"
         "  --tiling <f>          UV repeats across the ball       (default 2)\n"
@@ -102,6 +108,12 @@ struct Args {
     float exposure = 0.0f;
     float normal_strength = 1.0f;
     float height_strength = 0.35f;
+    std::string envmap;
+    std::string key_color;
+    std::string fill_color;
+    float rim_intensity = 1.0f;
+    float key_size = 3.0f;
+    float ambient = 0.0f;
     float camera_yaw = 0.0f;
     float camera_pitch = 8.0f;
     float distance = 1.0f;
@@ -172,6 +184,18 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.camera_pitch = std::stof(next("--camera-pitch"));
         } else if (a == "--distance") {
             args.distance = std::stof(next("--distance"));
+        } else if (a == "--envmap") {
+            args.envmap = next("--envmap");
+        } else if (a == "--key-color") {
+            args.key_color = next("--key-color");
+        } else if (a == "--fill-color") {
+            args.fill_color = next("--fill-color");
+        } else if (a == "--rim-intensity") {
+            args.rim_intensity = std::stof(next("--rim-intensity"));
+        } else if (a == "--key-size") {
+            args.key_size = std::stof(next("--key-size"));
+        } else if (a == "--ambient") {
+            args.ambient = std::stof(next("--ambient"));
         } else if (a == "--floor") {
             args.floor = true;
             args.floor_explicit = true;
@@ -193,6 +217,24 @@ bool parse_args(int argc, char** argv, Args& args) {
             if (args.command.empty()) args.command = a;
             else args.positional.push_back(a);
         }
+    }
+    return true;
+}
+
+/// sRGB hex (#RRGGBB or RRGGBB) -> linear radiance, matching how lighting tints
+/// are authored in DCC tools.
+bool parse_hex_linear(const std::string& text, float out[3]) {
+    std::string hex = text;
+    if (!hex.empty() && hex[0] == '#') hex.erase(0, 1);
+    if (hex.size() != 6) return false;
+    unsigned int value = 0;
+    if (std::sscanf(hex.c_str(), "%x", &value) != 1) return false;
+    auto to_linear = [](float c) {
+        return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    };
+    for (int i = 0; i < 3; ++i) {
+        const unsigned int channel = (value >> (16 - 8 * i)) & 0xFFu;
+        out[i] = to_linear(static_cast<float>(channel) / 255.0f);
     }
     return true;
 }
@@ -224,6 +266,18 @@ sbp::RenderSettings render_settings(const Args& args) {
     settings.lighting.env_intensity = args.env_intensity;
     settings.lighting.env_rotation_deg = args.env_rotation;
     settings.lighting.ground_plane = args.floor;
+    settings.lighting.envmap_path = args.envmap;
+    settings.lighting.rim_intensity = args.rim_intensity;
+    settings.lighting.key_size_deg = args.key_size;
+    settings.lighting.ambient = args.ambient;
+
+    if (!args.key_color.empty() && !parse_hex_linear(args.key_color, settings.lighting.key_color)) {
+        std::fprintf(stderr, "warn: --key-color expects RRGGBB, ignoring\n");
+    }
+    if (!args.fill_color.empty() &&
+        !parse_hex_linear(args.fill_color, settings.lighting.fill_color)) {
+        std::fprintf(stderr, "warn: --fill-color expects RRGGBB, ignoring\n");
+    }
 
     if (args.tonemap == "agx") settings.tonemap = sbp::Tonemap::Agx;
     else if (args.tonemap == "reinhard") settings.tonemap = sbp::Tonemap::Reinhard;

@@ -27,6 +27,7 @@
 #include <thread>
 #include <vector>
 
+#include "environment.hpp"
 #include "material_textures.hpp"
 #include "pbr_params.h"
 #include "pbr_preview_source.h"
@@ -153,7 +154,6 @@ public:
 
     [[nodiscard]] Result<bool> prepare(const MaterialSet& material,
                                       const RenderSettings& settings) override {
-        (void)settings;
         material_ = material;
         slot_textures_.fill(nil);
         slot_params_ = {};
@@ -206,6 +206,35 @@ public:
                 ? 1
                 : 0;
 
+        // Environment map: per-render setting, loaded once per backend instance.
+        const std::string& env_path = settings.lighting.envmap_path;
+        if (!env_path.empty() && env_path != env_loaded_path_) {
+            Environment loaded;
+            std::string env_error;
+            if (load_environment(env_path, loaded, env_error)) {
+                env_ = std::move(loaded);
+            } else {
+                env_.clear();
+                textures_.warnings.push_back("environment-unreadable: " + env_path + " (" +
+                                             env_error + ")");
+            }
+            env_loaded_path_ = env_path;
+            env_texture_ = nil;
+            irradiance_texture_ = nil;
+        } else if (env_path.empty()) {
+            env_.clear();
+            env_loaded_path_.clear();
+            env_texture_ = nil;
+            irradiance_texture_ = nil;
+        }
+        if (env_.valid) {
+            if (env_texture_ == nil) env_texture_ = upload_environment(env_);
+            if (irradiance_texture_ == nil) irradiance_texture_ = upload_irradiance(env_);
+            if (env_texture_ == nil || irradiance_texture_ == nil) {
+                return make_error(ErrorCode::RenderFailed, "environment upload failed", "metal");
+            }
+        }
+
         if (textures_.height.valid()) {
             slot_params_.height_texel_w = 1.0f / static_cast<float>(textures_.height.tex->width);
             slot_params_.height_texel_h = 1.0f / static_cast<float>(textures_.height.tex->height);
@@ -252,6 +281,8 @@ public:
                        atIndex:static_cast<NSUInteger>(i)];
             }
             [encoder setTexture:target atIndex:static_cast<NSUInteger>(kSlotCount)];
+            [encoder setTexture:(env_.valid ? env_texture_ : dummy_) atIndex:9];
+            [encoder setTexture:(env_.valid ? irradiance_texture_ : dummy_) atIndex:10];
 
             const MTLSize threads = MTLSizeMake(width, height, 1);
             const MTLSize group = MTLSizeMake(16, 16, 1);
@@ -295,6 +326,10 @@ public:
     void release_material() override {
         slot_textures_.fill(nil);
         textures_.clear();
+        env_.clear();
+        env_loaded_path_.clear();
+        env_texture_ = nil;
+        irradiance_texture_ = nil;
         texture_bytes_ = 0;
     }
 
@@ -344,6 +379,64 @@ private:
         const auto texel_bytes = static_cast<std::uint64_t>(source.width) *
                                  static_cast<std::uint64_t>(source.height) * 4u * 2u;
         texture_bytes_ += texel_bytes;
+        return texture;
+    }
+
+    id<MTLTexture> upload_environment(const Environment& environment) {
+        const EnvLevel& base = environment.levels.front();
+        MTLTextureDescriptor* descriptor = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                         width:static_cast<NSUInteger>(base.width)
+                                        height:static_cast<NSUInteger>(base.height)
+                                     mipmapped:YES];
+        descriptor.mipmapLevelCount = environment.levels.size();
+        descriptor.usage = MTLTextureUsageShaderRead;
+        descriptor.storageMode = MTLStorageModeShared;
+        id<MTLTexture> texture = [device_ newTextureWithDescriptor:descriptor];
+        if (texture == nil) return nil;
+
+        for (std::size_t level = 0; level < environment.levels.size(); ++level) {
+            const EnvLevel& source = environment.levels[level];
+            const std::size_t texels = static_cast<std::size_t>(source.width) *
+                                       static_cast<std::size_t>(source.height) * 4u;
+            std::vector<std::uint16_t> half_pixels(texels);
+            for (std::size_t i = 0; i < texels; ++i) {
+                half_pixels[i] = float_to_half_bits(source.rgba[i]);
+            }
+            [texture replaceRegion:MTLRegionMake2D(0, 0, static_cast<NSUInteger>(source.width),
+                                                   static_cast<NSUInteger>(source.height))
+                       mipmapLevel:static_cast<NSUInteger>(level)
+                         withBytes:half_pixels.data()
+                       bytesPerRow:static_cast<NSUInteger>(source.width) * 4u * 2u];
+        }
+        texture_bytes_ += static_cast<std::uint64_t>(texture.width) * texture.height * 8u;
+        return texture;
+    }
+
+    id<MTLTexture> upload_irradiance(const Environment& environment) {
+        const EnvLevel& source = environment.irradiance;
+        if (source.empty()) return nil;
+        MTLTextureDescriptor* descriptor = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                         width:static_cast<NSUInteger>(source.width)
+                                        height:static_cast<NSUInteger>(source.height)
+                                      mipmapped:NO];
+        descriptor.usage = MTLTextureUsageShaderRead;
+        descriptor.storageMode = MTLStorageModeShared;
+        id<MTLTexture> texture = [device_ newTextureWithDescriptor:descriptor];
+        if (texture == nil) return nil;
+
+        const std::size_t texels = static_cast<std::size_t>(source.width) *
+                                   static_cast<std::size_t>(source.height) * 4u;
+        std::vector<std::uint16_t> half_pixels(texels);
+        for (std::size_t i = 0; i < texels; ++i) {
+            half_pixels[i] = float_to_half_bits(source.rgba[i]);
+        }
+        [texture replaceRegion:MTLRegionMake2D(0, 0, static_cast<NSUInteger>(source.width),
+                                               static_cast<NSUInteger>(source.height))
+                   mipmapLevel:0
+                     withBytes:half_pixels.data()
+                   bytesPerRow:static_cast<NSUInteger>(source.width) * 4u * 2u];
         return texture;
     }
 
@@ -425,6 +518,20 @@ private:
         p.fill_intensity = settings.lighting.fill_intensity;
         p.env_intensity = settings.lighting.env_intensity;
         p.floor_y = -1.0f;
+        p.env_mode = env_.valid ? 1 : 0;
+        p.env_levels = static_cast<int>(env_.levels.size());
+        p.env_lod_scale = env_.max_lod();
+        p.ambient = settings.lighting.ambient;
+        p.key_size = radians_of(settings.lighting.key_size_deg);
+        p.rim_intensity = settings.lighting.rim_intensity;
+        p.key_color[0] = settings.lighting.key_color[0];
+        p.key_color[1] = settings.lighting.key_color[1];
+        p.key_color[2] = settings.lighting.key_color[2];
+        p.key_color[3] = 1.0f;
+        p.fill_color[0] = settings.lighting.fill_color[0];
+        p.fill_color[1] = settings.lighting.fill_color[1];
+        p.fill_color[2] = settings.lighting.fill_color[2];
+        p.fill_color[3] = 1.0f;
 
         p.width = static_cast<int>(width);
         p.height = static_cast<int>(height);
@@ -446,6 +553,10 @@ private:
 
     MaterialSet material_;
     MaterialTextures textures_;
+    Environment env_;
+    std::string env_loaded_path_;
+    id<MTLTexture> env_texture_ = nil;
+    id<MTLTexture> irradiance_texture_ = nil;
     SbpPbrParams slot_params_{};
     std::array<id<MTLTexture>, kSlotCount> slot_textures_{};
     std::uint64_t texture_bytes_ = 0;

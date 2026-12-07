@@ -34,13 +34,22 @@ struct CameraSettings {
 /// (key light azimuth/elevation + intensity, ambient fill, exposure) while
 /// adding an analytic environment for specular reflections.
 struct LightingSettings {
-    std::string envmap_path;          // empty = built-in analytic studio environment
+    std::string envmap_path;          // equirect HDR/EXR/PNG; empty = analytic studio rig
     float env_intensity = 1.0f;       // image-based light multiplier
     float env_rotation_deg = 0.0f;    // rotate the environment (and its lobes) around Y
+
     float key_intensity = 1.5f;       // key light multiplier, 0 disables it
     float key_azimuth_deg = 40.0f;    // 0 = +X, 90 = +Z (degrees, CCW seen from above)
     float key_elevation_deg = 35.0f;  // -90 .. 90
+    float key_size_deg = 3.0f;        // angular radius of the key source (highlight width)
+    float key_color[3] = {1.0f, 0.96f, 0.90f};   // linear radiance tint
+
     float fill_intensity = 0.3f;      // cool fill from the opposite side
+    float fill_color[3] = {0.72f, 0.81f, 0.95f};
+
+    float rim_intensity = 1.0f;       // rim/back softbox multiplier (analytic rig only)
+    float ambient = 0.0f;             // flat ambient added to the diffuse term (linear)
+
     bool ground_plane = false;        // opt-in studio floor (y = -1, contact shadow)
 };
 

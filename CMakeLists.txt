@@ -113,6 +113,7 @@ add_library(sbp_core STATIC
     src/render/backend_registry.cpp
     src/render/cpu_backend.cpp
     src/render/image_io.cpp
+    src/render/environment.cpp
     src/render/material_textures.cpp
     src/batch/batch.cpp
     ${SBP_EXR_SOURCES}

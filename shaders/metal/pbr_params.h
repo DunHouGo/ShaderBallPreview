@@ -53,6 +53,15 @@ struct SbpPbrParams {
 
     int slot_chan[SBP_SLOT_COUNT];    // -1 = use R, 0..3 = RGBA channel, -999 = slot unused
     int slot_flags[SBP_SLOT_COUNT];   // bit0 = flip green (DirectX normals)
+
+    int env_mode;        // 0 = analytic rig, 1 = equirect environment map
+    int env_levels;      // mip levels uploaded for the environment
+    float env_lod_scale; // env_levels - 1
+    float ambient;       // flat ambient added to the diffuse term
+    float key_size;      // key source angular radius (radians)
+    float rim_intensity; // rim softbox multiplier (analytic rig)
+    float key_color[4];
+    float fill_color[4];
 };
 
 #endif  // SBP_PBR_PARAMS_H

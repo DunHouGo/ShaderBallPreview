@@ -20,6 +20,12 @@ namespace {
 constant float kPi = 3.14159265358979f;
 constant float kSphereRadius = 1.0f;
 constant int kUnusedSlot = -999;
+constant int kEnvTextureIndex = 9;
+constant int kIrradianceTextureIndex = 10;
+
+// Equirect lookup (mipmapped) and its tiny irradiance companion.
+constant sampler kEnvSampler(address::repeat, address::clamp_to_edge, filter::linear,
+                             coord::normalized);
 
 struct V3 {
     float x;
@@ -119,6 +125,18 @@ inline V3 backdrop(constant SbpPbrParams& p, V3 d) {
     return mixv(make_v3(0.043f, 0.047f, 0.055f), make_v3(0.165f, 0.180f, 0.212f), t);
 }
 
+inline V3 rotate_y(V3 v, float rotation) {
+    const float c = cos(rotation);
+    const float s = sin(rotation);
+    return make_v3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+}
+
+inline float2 equirect_uv(V3 dir) {
+    const float u = 0.5f + atan2(dir.z, dir.x) / (2.0f * kPi);
+    const float v = acos(clamp(dir.y, -1.0f, 1.0f)) / kPi;
+    return float2(u, v);
+}
+
 inline V3 encode_display(V3 c) {
     return make_v3(c.x <= 0.0031308f ? c.x * 12.92f : 1.055f * pow(c.x, 1.0f / 2.4f) - 0.055f,
                    c.y <= 0.0031308f ? c.y * 12.92f : 1.055f * pow(c.y, 1.0f / 2.4f) - 0.055f,
@@ -199,6 +217,8 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
                         texture2d<float> tex5 [[texture(5)]],
                         texture2d<float> tex6 [[texture(6)]],
                         texture2d<float> tex7 [[texture(7)]],
+                        texture2d<float> tex_environment [[texture(9)]],
+                        texture2d<float> tex_irradiance [[texture(10)]],
                         texture2d<float, access::write> out_tex [[texture(8)]],
                         uint2 gid [[thread_position_in_grid]]) {
     if (int(gid.x) >= p.width || int(gid.y) >= p.height) return;
@@ -219,8 +239,11 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
     rig.rim_dir = normalize3(make_v3(p.rim_dir[0], p.rim_dir[1], p.rim_dir[2]));
     rig.rotation = p.env_rotation;
 
-    const V3 key_radiance = make_v3(1.0f, 0.96f, 0.90f) * (p.key_intensity * 3.1f);
-    const V3 fill_radiance = make_v3(0.72f, 0.81f, 0.95f) * (p.fill_intensity * 1.6f);
+    const V3 key_radiance = make_v3(p.key_color[0], p.key_color[1], p.key_color[2]) *
+                            (p.key_intensity * 3.1f);
+    const V3 fill_radiance = make_v3(p.fill_color[0], p.fill_color[1], p.fill_color[2]) *
+                             (p.fill_intensity * 1.6f);
+    const float key_size = p.key_size;
     const float env_intensity = p.env_intensity;
     const float tiling = max(p.tiling, 0.05f);
     const float exposure = pow(2.0f, p.exposure);
@@ -343,6 +366,10 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
             }
             roughness = clamp(roughness, 0.045f, 1.0f);
             metallic = sat(metallic);
+            // A finite key size widens the highlight and the shadow penumbra
+            // without integrating over the source's solid angle.
+            const float direct_rough =
+                sqrt(roughness * roughness + key_size * key_size * 0.25f);
             float ao = slot_scalar(p, 5, s_ao, 1.0f);
             if (hit_floor) {
                 roughness = max(roughness, 0.85f);
@@ -396,22 +423,38 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
                         shadow = smoothstepf(0.96f, 1.16f, d);
                     }
                 }
-                color += shade_direct(n_shade, view, l, key_radiance, diffuse, f0, roughness) * shadow;
+                color += shade_direct(n_shade, view, l, key_radiance, diffuse, f0, direct_rough) *
+                         shadow;
             }
             color += shade_direct(n_shade, view, rig.fill_dir, fill_radiance, diffuse, f0,
-                                  min(roughness + 0.15f, 1.0f));
+                                  min(direct_rough + 0.15f, 1.0f));
+            if (p.ambient > 0.0f) color += diffuse * p.ambient;
 
             if (env_intensity > 0.0f) {
-                const V3 irradiance =
-                    mixv(env_color(rig, n_shade, 0.35f), make_v3(0.46f, 0.48f, 0.52f), 0.55f);
-                const V3 refl = reflect_dir(dir * -1.0f, n_shade);
-                const V3 sharp = env_color(rig, refl, env_intensity);
-                const V3 avg = make_v3(0.46f, 0.48f, 0.52f);
-                const float blur = smoothstepf(0.34f, 0.96f, roughness);
-                const V3 spec_env = mixv(sharp, avg, blur) * env_intensity;
+                V3 irradiance;
+                V3 spec_env;
+                if (p.env_mode == 1) {
+                    const V3 n_rot = rotate_y(n_shade, -p.env_rotation);
+                    const float3 irr = tex_irradiance.sample(kEnvSampler, equirect_uv(n_rot)).xyz;
+                    irradiance = make_v3(irr.x, irr.y, irr.z);
+
+                    const V3 refl_rot = rotate_y(reflect_dir(dir * -1.0f, n_shade), -p.env_rotation);
+                    const float lod = sat(roughness) * p.env_lod_scale;
+                    const float3 spec = tex_environment.sample(kEnvSampler, equirect_uv(refl_rot),
+                                                               level(lod)).xyz;
+                    spec_env = make_v3(spec.x, spec.y, spec.z);
+                } else {
+                    irradiance = mixv(env_color(rig, n_shade, 0.35f),
+                                      make_v3(0.46f, 0.48f, 0.52f), 0.55f);
+                    const V3 refl = reflect_dir(dir * -1.0f, n_shade);
+                    const V3 sharp = env_color(rig, refl, p.rim_intensity);
+                    const V3 avg = make_v3(0.46f, 0.48f, 0.52f);
+                    const float blur = smoothstepf(0.34f, 0.96f, roughness);
+                    spec_env = mixv(sharp, avg, blur);
+                }
                 const V3 f = fresnel_schlick(f0, dot3(n_shade, view));
                 const V3 env_diffuse = irradiance * diffuse * env_intensity * ao;
-                const V3 env_spec = spec_env * f * mix(1.0f, ao, 0.65f);
+                const V3 env_spec = spec_env * f * env_intensity * mix(1.0f, ao, 0.65f);
                 color += env_diffuse + env_spec;
             }
 

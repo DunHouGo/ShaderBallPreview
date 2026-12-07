@@ -143,6 +143,51 @@ int main() {
         }
     }
 
+    // ---- backdrop exactness: a solid colour must come out as requested
+    {
+        sbp::BackendSelection cpu_selection;
+        cpu_selection.preference = {"cpu"};
+        auto cpu_backend = sbp::create_backend(cpu_selection);
+        check(cpu_backend.ok(), "CPU backend available for backdrop check");
+        if (cpu_backend.ok()) {
+            sbp::RenderSettings settings;
+            settings.width = 48;
+            settings.height = 48;
+            settings.spp = 1;
+            settings.lighting.ground_plane = false;
+            settings.background = sbp::BgMode::Solid;
+            settings.bg_color[0] = 0.09f;
+            settings.bg_color[1] = 0.098f;
+            settings.bg_color[2] = 0.112f;
+            auto prepared = cpu_backend.value()->prepare(set, settings);
+            auto rendered = cpu_backend.value()->render(settings);
+            check(prepared.ok() && rendered.ok(), "backdrop render succeeds");
+            if (rendered.ok()) {
+                const auto& px = rendered.value().image.pixels;
+                const std::size_t corner = 0;   // top-left is always backdrop
+                char buffer[128];
+                std::snprintf(buffer, sizeof(buffer),
+                              "solid backdrop is exact (got %u,%u,%u alpha %u)",
+                              static_cast<unsigned>(px[corner + 0]),
+                              static_cast<unsigned>(px[corner + 1]),
+                              static_cast<unsigned>(px[corner + 2]),
+                              static_cast<unsigned>(px[corner + 3]));
+                const bool exact = px[corner + 0] == 23 && px[corner + 1] == 25 &&
+                                   px[corner + 2] == 29 && px[corner + 3] == 255;
+                check(exact, buffer);
+
+                // Transparent output must carry alpha 0 in the backdrop.
+                sbp::RenderSettings alpha_settings = settings;
+                alpha_settings.background = sbp::BgMode::Transparent;
+                auto alpha_image = cpu_backend.value()->render(alpha_settings);
+                if (alpha_image.ok()) {
+                    check(alpha_image.value().image.pixels[3] == 0,
+                          "transparent backdrop has zero alpha");
+                }
+            }
+        }
+    }
+
 #if defined(SBP_HAVE_METAL)
     // ---- GPU parity: the Metal kernel must match the CPU reference closely
     {
@@ -191,6 +236,43 @@ int main() {
             check(again.ok() && gpu_image.ok() &&
                       again.value().image.pixels == gpu_image.value().image.pixels,
                   "Metal renders are bit-exact across runs");
+
+            // ---- equirect environment parity (when the sample map is present)
+            const std::string env_path =
+                std::string(SBP_REPO_DIR) + "/assets/envmaps/studio_equirect.png";
+            if (fs::exists(env_path)) {
+                sbp::RenderSettings env_settings = settings;
+                env_settings.lighting.envmap_path = env_path;
+                env_settings.lighting.env_rotation_deg = 25.0f;
+                check(cpu_backend.value()->prepare(set, env_settings).ok(),
+                      "CPU prepares with an equirect environment");
+                check(gpu_backend.value()->prepare(set, env_settings).ok(),
+                      "Metal prepares with an equirect environment");
+                auto env_cpu = cpu_backend.value()->render(env_settings);
+                auto env_gpu = gpu_backend.value()->render(env_settings);
+                check(env_cpu.ok() && env_gpu.ok(), "both backends render with the environment");
+                if (env_cpu.ok() && env_gpu.ok()) {
+                    const auto& a = env_cpu.value().image.pixels;
+                    const auto& b = env_gpu.value().image.pixels;
+                    double sum_sq = 0.0;
+                    std::size_t samples = 0;
+                    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+                        if (i % 4 == 3) continue;
+                        const double d = static_cast<double>(a[i]) - static_cast<double>(b[i]);
+                        sum_sq += d * d;
+                        ++samples;
+                    }
+                    const double mse = samples > 0 ? sum_sq / static_cast<double>(samples) : 1.0;
+                    const double psnr = mse <= 1e-9 ? 99.0 : 10.0 * std::log10(65025.0 / mse);
+                    char buffer[128];
+                    std::snprintf(buffer, sizeof(buffer),
+                                  "environment mode matches across backends (PSNR %.1f dB >= 35)",
+                                  psnr);
+                    check(psnr >= 35.0, buffer);
+                }
+            } else {
+                std::printf("skip : environment sample map not present\n");
+            }
         } else {
             std::printf("skip : Metal backend unavailable on this host\n");
         }
