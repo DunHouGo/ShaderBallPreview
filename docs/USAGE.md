@@ -286,8 +286,8 @@ out/build/macos-release/bin/sbp-gui --library libs/ --backend cpu
 
 | 交互 | 行为 |
 |------|------|
-| 拖动滑杆 / 改颜色 | 60 ms 后提交 **640px / 4spp 草稿**，拖动过程中持续刷新 |
-| 停止操作 320 ms | 自动用当前宽高与 `--spp` 提交**全质量**渲染 |
+| 拖动滑杆 / 改颜色 | 每 16 ms 合并提交一次 **640px / 4spp 草稿**（约 60 次/秒），不需要停顿 |
+| 停止操作 260 ms | 自动用当前宽高与 `--spp` 提交**全质量**渲染 |
 | 切换材质套图 / 环境贴图 | 立即重新 `prepare`（重新解码贴图），随后草稿 + 全质量 |
 | 状态行 | 后端、图像尺寸、**实际**采样数、单帧耗时；降级时显示原因 |
 
@@ -313,6 +313,16 @@ sbp-gui --capture /tmp/ui.png --frames 150 --settings preset.json
 
 在离屏 1440×900 纹理上渲染 UI 并保存 PNG，不依赖窗口可见性，也不受屏幕录制权限限制；
 `--frames` 控制等待帧数（让首帧与全质量帧都就绪）。CI 暂未接入（依赖 Metal 设备）。
+
+开发用的两个诊断开关：
+
+```bash
+sbp-gui --capture /tmp/ui.png --frames 140 --drag-test 90 --trace
+```
+
+`--drag-test N` 每帧把主光方位推进 3°，模拟连续拖动；`--trace` 为每个出图打印
+`queue / render / latency`（提交→可用）。Apple M4 实测：连续拖动时 latency
+**p50 5.7 ms、p95 6.6 ms**（640²/4spp 草稿），松手后全质量 768²/16spp 约 15–19 ms。
 
 **限制**：只做预览与调参，不含材质编辑/节点图；macOS 独占（Windows 无 GUI）；
 中文字形在运行时从系统 PingFang 加载（不分发字体文件），系统无中文字体时界面回退英文。

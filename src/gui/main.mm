@@ -54,6 +54,8 @@ bool g_cjk = false;   // true when a CJK-capable font was loaded
 // text rendering in environments where taking a screen shot is not permitted.
 std::string g_capture_path;
 int g_capture_frames = 0;
+bool g_trace = false;
+int g_drag_test_frames = 0;
 std::string g_initial_library;
 std::string g_initial_backend;
 std::string g_initial_settings;
@@ -139,6 +141,7 @@ std::string presets_dir() {
 
 struct RenderJob {
     std::uint64_t id = 0;
+    Clock::time_point submitted = Clock::now();
     sbp::MaterialSet material;
     sbp::RenderSettings settings;
     std::string prepare_key;
@@ -155,7 +158,9 @@ struct RenderFrame {
     std::string export_message;
     sbp::ImageBuffer image;
     sbp::RenderStats stats;
-    double wall_ms = 0.0;
+    double wall_ms = 0.0;      // render only
+    double queue_ms = 0.0;     // submit -> picked up by the worker
+    double latency_ms = 0.0;   // submit -> frame ready
 };
 
 class RenderWorker {
@@ -235,6 +240,8 @@ void RenderWorker::run() {
         frame.id = job.id;
         frame.draft = job.draft;
         const Clock::time_point started = Clock::now();
+        frame.queue_ms =
+            std::chrono::duration<double, std::milli>(started - job.submitted).count();
 
         if (backend_name_ != job.backend_name || !backend_) {
             sbp::BackendSelection selection;
@@ -284,7 +291,10 @@ void RenderWorker::run() {
             }
         }
 
-        frame.wall_ms = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+        const Clock::time_point finished = Clock::now();
+        frame.wall_ms = std::chrono::duration<double, std::milli>(finished - started).count();
+        frame.latency_ms =
+            std::chrono::duration<double, std::milli>(finished - job.submitted).count();
         {
             std::lock_guard<std::mutex> lock(mutex_);
             done_ = std::move(frame);
@@ -332,9 +342,11 @@ struct AppState {
 
     std::uint64_t next_job_id = 1;
     bool dirty = true;
-    bool awaiting_final = false;
+    bool force_render = false;
+    bool last_was_draft = false;
     Clock::time_point last_change = Clock::now();
-    Clock::time_point final_due = Clock::now();
+    Clock::time_point last_submit = Clock::now();
+    std::uint64_t latest_id = 0;
 
     std::string presets_directory;
     std::vector<std::string> preset_names;
@@ -458,6 +470,7 @@ void select_set(AppState& state, int index) {
     }
     state.warnings = state.material.warnings;
     state.dirty = true;
+    state.force_render = true;
     state.last_change = Clock::now() - std::chrono::seconds(1);
 }
 
@@ -521,6 +534,10 @@ void submit_render(AppState& state, bool draft, std::string export_path = {}) {
     job.prepare_key = material_key(state.material, state.settings.lighting.envmap_path);
     job.backend_name = state.backends[state.backend_index];
     job.export_path = std::move(export_path);
+    job.submitted = Clock::now();
+    state.latest_id = job.id;
+    state.last_submit = job.submitted;
+    state.force_render = false;
     state.worker.submit(std::move(job));
 }
 
@@ -743,6 +760,7 @@ void draw_output_section(AppState& state) {
 
     if (ImGui::Combo(L("后端", "Backend"), &state.backend_index, state.backends, 2)) {
         state.dirty = true;
+        state.force_render = true;
         state.last_change = Clock::now() - std::chrono::seconds(1);
     }
 
@@ -814,6 +832,7 @@ void draw_preset_section(AppState& state) {
         if (loaded.ok()) {
             state.settings = loaded.value();
             state.dirty = true;
+            state.force_render = true;
             state.last_change = Clock::now() - std::chrono::seconds(1);
             state.preset_status = std::string(L("已应用: ", "Applied: ")) + path.string();
         } else {
@@ -835,6 +854,7 @@ void draw_preset_section(AppState& state) {
     if (ImGui::Button(L("恢复默认", "Reset"))) {
         state.settings = sbp::RenderSettings{};
         state.dirty = true;
+        state.force_render = true;
         state.last_change = Clock::now() - std::chrono::seconds(1);
     }
     if (!state.preset_status.empty()) ImGui::TextDisabled("%s", state.preset_status.c_str());
@@ -946,10 +966,18 @@ void log_frame_summary(const AppState& state) {
 void process_frames(AppState& state) {
     RenderFrame frame;
     while (state.worker.poll(frame)) {
+        if (g_trace) {
+            std::fprintf(stderr,
+                         "[trace] id=%llu draft=%d queue=%.1f render=%.1f latency=%.1f\n",
+                         static_cast<unsigned long long>(frame.id), frame.draft ? 1 : 0,
+                         frame.queue_ms, frame.wall_ms, frame.latency_ms);
+        }
         state.render_error = frame.error;
         state.last_wall_ms = frame.wall_ms;
         if (!frame.export_message.empty()) state.export_message = frame.export_message;
-        if (frame.ok) {
+        // Frames arrive in submission order; ignoring older ones keeps a stale
+        // full-quality frame from flashing over a newer draft.
+        if (frame.ok && frame.id > state.shown_frame_id) {
             upload_frame(state, frame.image);
             state.stats = frame.stats;
             state.shown_frame_id = frame.id;
@@ -959,6 +987,15 @@ void process_frames(AppState& state) {
     }
 }
 
+// Pacing rules (why the editor feels responsive):
+//   - A draft is submitted at most every kDraftInterval, measured from the last
+//     *submission*, not from the last edit. Throttling on "time since last edit"
+//     would starve continuous slider drags: the image would only refresh after
+//     the user stopped moving for 60 ms.
+//   - Drafts may be submitted while the worker is busy; the worker keeps only the
+//     newest request, so latency is bounded by one render instead of accumulating.
+//   - The full-quality pass happens only after the user has been idle for
+//     kIdleForFinal and the worker is not already rendering something stale.
 void schedule_renders(AppState& state) {
     const Clock::time_point now = Clock::now();
     if (!state.has_material) return;
@@ -967,18 +1004,28 @@ void schedule_renders(AppState& state) {
         state.dirty = true;
         state.last_change = now;
     }
-    if (state.worker.busy()) return;
 
-    if (state.dirty && now - state.last_change > std::chrono::milliseconds(60)) {
+    constexpr std::chrono::milliseconds kDraftInterval{16};
+    constexpr std::chrono::milliseconds kIdleForFinal{260};
+
+    if (state.force_render) {
         submit_render(state, true);
+        state.last_was_draft = true;
         state.dirty = false;
-        state.awaiting_final = true;
-        state.final_due = now + std::chrono::milliseconds(320);
         return;
     }
-    if (state.awaiting_final && now >= state.final_due) {
+
+    if (state.dirty && now - state.last_submit >= kDraftInterval) {
+        submit_render(state, true);
+        state.last_was_draft = true;
+        state.dirty = false;
+        return;
+    }
+
+    if (!state.dirty && state.last_was_draft && !state.worker.busy() &&
+        now - state.last_change >= kIdleForFinal && now - state.last_submit >= kIdleForFinal) {
         submit_render(state, false);
-        state.awaiting_final = false;
+        state.last_was_draft = false;
     }
 }
 
@@ -1006,6 +1053,7 @@ void draw_menu(AppState& state) {
         if (ImGui::MenuItem(L("重置为默认参数", "Reset settings"))) {
             state.settings = sbp::RenderSettings{};
             state.dirty = true;
+            state.force_render = true;
             state.last_change = Clock::now() - std::chrono::seconds(1);
         }
         ImGui::EndMenu();
@@ -1183,7 +1231,7 @@ void shutdown_gui(AppState& state) {
     view.delegate = self;
     view.paused = NO;
     view.enableSetNeedsDisplay = NO;
-    view.preferredFramesPerSecond = 60;
+    view.preferredFramesPerSecond = 120;   // clamped to the display refresh rate
     view.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
     view.clearColor = MTLClearColorMake(0.07, 0.075, 0.09, 1.0);
     self.view = view;
@@ -1236,6 +1284,12 @@ void shutdown_gui(AppState& state) {
     pass.colorAttachments[0].clearColor = MTLClearColorMake(0.07, 0.075, 0.09, 1.0);
 
     ImGuiIO& io = ImGui::GetIO();
+    if (g_drag_test_frames > 0 && _captureStep >= 6 &&
+        _captureStep < 6 + g_drag_test_frames) {
+        // Simulated drag: one slider step per frame, like a real continuous drag.
+        state.settings.lighting.key_azimuth_deg += 3.0f;
+    }
+
     ImGui_ImplMetal_NewFrame(pass);
     // No ImGui_ImplOSX_NewFrame here: it overwrites DisplaySize with the view's
     // bounds, and the offscreen target has a fixed logical size.
@@ -1366,6 +1420,10 @@ int main(int argc, const char* argv[]) {
             g_initial_backend = argv[++i];
         } else if (arg == "--settings" && i + 1 < argc) {
             g_initial_settings = argv[++i];
+        } else if (arg == "--drag-test" && i + 1 < argc) {
+            g_drag_test_frames = std::atoi(argv[++i]);
+        } else if (arg == "--trace") {
+            g_trace = true;
         } else if (arg == "--help" || arg == "-h") {
             std::printf(
                 "sbp-gui — interactive lighting editor\n"
