@@ -110,7 +110,7 @@ sbp batch examples --out examples/out/batch --json
    
    两者现在直接参与着色；`disp_1k.png`（16-bit）继续提供大尺度沟槽，与法线**叠加**。
    未启用 OpenEXR 时会回退：Roughness ← `arm.G`，Normal ← 置换凹凸，并给出 `texture-unreadable` 警告。
-2. **CPU 后端**：GPU 后端（Vulkan/MoltenVK）尚未接线，当前自动降级到 CPU，`--json` 中 `fell_back=true` 并给出原因。渲染质量不受影响（同一套解析式着色），延迟高于 GPU 预算。
+2. **GPU**：macOS 默认走 Metal 计算后端（Apple Silicon 512²/16spp ≈ 25–35 ms），无需窗口；`--backend cpu` 可切到参考实现做像素对比。Windows 目前只有 CPU 后端，Vulkan 待接线。
 3. **法线约定**：`nor_gl` → `opengl`；若换成 `nor_dx`，侧车会记录 `directx`，渲染前自动翻转绿通道。
 
 ## 6. 素材来源

@@ -10,13 +10,13 @@ C++23 实现，覆盖 Windows 与 macOS；提供 CLI，规划中提供 Python �
 
 ## 状态
 
-**M1 完成 / M2 部分落地**：命名识别、`.pbr.json` 侧车缓存、单图与批量渲染、灯光参数控制均已可用，并用手头真实的 Poly Haven 套图验证通过。GPU 后端（Vulkan/MoltenVK）尚未接线，自动降级到 CPU 后端。
+**M2 进行中**：识别、侧车缓存、单图/批量渲染、灯光控制均已可用。渲染默认走 **Metal GPU 后端**（Apple Silicon 实测 512²/16spp ≈ 25–33 ms），无 GPU 或非 macOS 时自动降级 CPU；Vulkan/MoltenVK 后端待接线。
 
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
 | M0 | 仓库骨架、构建、CI、API 契约 | ✅ 完成 |
 | M1 | 识别内核 + `.pbr.json` 侧车 + `sbp detect` | ✅ 完成 |
-| M2 | 渲染后端：CPU 预览后端 + 灯光参数 | 🟡 CPU 可用；Vulkan/Metal 待接线 |
+| M2 | 渲染后端：CPU 预览 + Metal GPU + 灯光参数 | 🟡 Metal/CPU 可用；Vulkan 待接线 |
 | M2.1 | EXR（DWA）读取，法线/粗糙度原生精度 | ⏳ 待做 |
 | M3 | 批量引擎 + 续跑 + `sbp batch` | 🟡 已可用（worker 池、跳过已存在、JSON 报告） |
 | M4 | Python 绑定 + MCP 工具 | ⏳ 待做 |
@@ -49,6 +49,7 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify 
 | `SBP_BUILD_TESTS` | ON | 冒烟测试 + 端到端管线测试 |
 | `SBP_ENABLE_VULKAN` | OFF | 启用 GPU 后端（M2 接线后生效） |
 | `SBP_WITH_EXR` | ON | 找到 OpenEXR 时启用 EXR 解码（DWA/DWAB 亦支持） |
+| `SBP_ENABLE_METAL` | ON（仅 Apple） | 构建 Metal 计算后端（运行时编译 MSL） |
 | `SBP_BUILD_PYTHON` | OFF | pybind11 模块（M4） |
 | `SBP_BUILD_MCP` | OFF | MCP stdio 服务器（M4） |
 | `SBP_BUILD_BENCH` | OFF | 基准测试目标（M5） |
@@ -62,8 +63,12 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify 
 # 1. 识别（首次运行写出侧车，约 20 ms；再次运行命中缓存，约 0.7 ms）
 sbp detect examples/plank_flooring_04
 
-# 2. 渲染默认影棚布光
+# 2. 渲染默认影棚布光（自动选 GPU：macOS 走 Metal，其余走 CPU）
 sbp render examples/plank_flooring_04 --out renders/plank.png --width 512 --spp 24
+
+# 2b. 显式指定后端（CPU 可作为像素级参考）
+sbp render examples/plank_flooring_04 --out renders/plank_cpu.png --backend cpu
+sbp backends                       # metal / cpu
 
 # 3. 调整灯光：主光方位/仰角/强度、补光、环境旋转、曝光
 sbp render examples/plank_flooring_04 --out renders/key2.png \
@@ -127,7 +132,7 @@ docs/            开发计划、使用手册、识别规范、基准方案、ADR
 
 ## 已知限制
 
-1. **GPU 后端未接线**：`available_backends()` 目前只有 `cpu`，`--json` 报告 `fell_back=true`。
+1. **Vulkan 后端未接线**：macOS 已由 Metal 覆盖（默认路径）；Windows 目前只有 CPU 后端，Vulkan 计划见 ADR 0001。显式 `--backend vulkan` 会返回 `GpuUnavailable`。
 2. **预览而非最终质量**：解析式单次散射着色（GGX 直射 + 程序化影棚 IBL），不是路径追踪；用于快速看材质，不用于出大图。
 3. **法线与置换叠加**：法线图提供细部纹理方向，置换图提供大尺度沟槽；两者同时生效（`--normal-strength` / `--height-strength` 可分别关闭）。
 
@@ -140,6 +145,7 @@ docs/            开发计划、使用手册、识别规范、基准方案、ADR
 - [PBR 命名与识别算法](docs/PBR_RECOGNITION.md) — 角色映射、别名表、置信度、语料指标
 - [性能基准方案](docs/BENCHMARK_PLAN.md) — 场景矩阵、度量方法、门禁与对照实验
 - [ADR 0001：渲染后端](docs/adr/0001-render-backend.md)
+- [ADR 0002：Metal 后端](docs/adr/0002-metal-backend.md)
 
 ---
 

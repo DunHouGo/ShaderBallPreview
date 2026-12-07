@@ -128,10 +128,21 @@ L = BRDF_GGX(N,V,L_key) · keyRadiance              // 主光，含球体遮挡
 
 | 选项 | 说明 |
 |------|------|
-| `--backend vulkan｜metal｜cpu` | 缺省按 `vulkan → metal → cpu` 探测；显式指定不可用后端会直接报错 |
-| `--json` | 输出含 `stats.backend / cpu_ms / fell_back / warnings` 的报告 |
+| `--backend metal｜cpu` | 缺省按 `vulkan → metal → cpu` 探测；显式指定不可用后端会直接报错 |
+| `--json` | 输出含 `stats.backend / device / cpu_ms / gpu_ms / fell_back / warnings` |
 
-当前构建仅含 CPU 后端，`--json` 会给出 `fell_back=true` 与原因；渲染结果与 GPU 后端共用同一套着色语义，可用于像素级回归。
+macOS 默认走 **Metal 计算后端**：无窗口、无交换链，统一内存直接回读；MSL 在启动时编译并缓存 pipeline。
+CPU 后端保留为参考实现与降级路径，两者共用同一套槽位解析与着色语义。
+
+实测（Apple M4，同一素材）：
+
+| 场景 | Metal | CPU | 倍率 |
+|------|-------|-----|------|
+| 512² @16spp | 24–33 ms（gpu_ms） | 107–117 ms | ~3.5× |
+| 1024² @32spp | 155 ms | 919 ms | ~5.9× |
+| 进程冷启动（含着色器编译） | 0.18 s | — | — |
+
+CPU 与 Metal 的画面一致性：512² 全图 PSNR 67 dB，测试内 96² PSNR 58.7 dB；同输入多次渲染字节一致。
 
 ---
 
