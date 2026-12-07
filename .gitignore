@@ -1,0 +1,72 @@
+# ---- Build output ----
+build/
+out/
+cmake-build-*/
+_deps/
+install/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.pdb
+*.ilk
+*.exp
+*.exe
+*.app/
+
+# ---- CMake ----
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+compile_commands.json
+*.cmake.stamp
+Testing/
+
+# ---- Generated shader blobs / SPIR-V ----
+shaders/generated/
+*.spv
+*.spv.h
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+pip-wheel-metadata/
+dist/
+*.pyd
+
+# ---- Test / benchmark artifacts ----
+renders/
+output/
+.pbrcache/
+bench/results/raw/
+*.prof
+*.trace
+perf.data*
+
+# ---- Editor / IDE ----
+.vscode/
+.idea/
+*.xcodeproj/
+*.xcworkspace/
+*.swp
+*.swo
+*~
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+desktop.ini
+._*
+
+# ---- Local overrides ----
+*.local.json
+.env
+.env.*

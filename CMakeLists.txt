@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: MIT
+cmake_minimum_required(VERSION 3.25)
+
+project(ShaderBallPreview
+    VERSION 0.0.1
+    DESCRIPTION "Lightweight GPU shader-ball preview generator for PBR texture sets"
+    HOMEPAGE_URL "https://github.com/example/ShaderBallPreview"
+    LANGUAGES CXX)
+
+# ---------------------------------------------------------------- global config
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
+endif()
+
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
+
+option(SBP_BUILD_CLI      "Build the sbp command-line tool"      ON)
+option(SBP_BUILD_PYTHON   "Build the pybind11 Python module"     OFF)
+option(SBP_BUILD_MCP      "Build the MCP stdio server"           OFF)
+option(SBP_BUILD_TESTS    "Build unit and integration tests"      ON)
+option(SBP_BUILD_BENCH    "Build micro benchmarks"                OFF)
+option(SBP_ENABLE_VULKAN  "Enable the Vulkan/MoltenVK backend"    OFF)
+option(SBP_WERROR         "Treat warnings as errors"              OFF)
+
+# ---------------------------------------------------------------- git revision
+find_package(Git QUIET)
+if(GIT_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        OUTPUT_VARIABLE SBP_GIT_SHA
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+endif()
+if(NOT SBP_GIT_SHA)
+    set(SBP_GIT_SHA "unknown")
+endif()
+message(STATUS "${PROJECT_NAME}: git sha = ${SBP_GIT_SHA}")
+
+# ---------------------------------------------------------------- core library
+# M0 scope: headers + version/registry stubs only. Modules are added per
+# milestone so that the shared library never carries dead code paths.
+add_library(sbp_core STATIC
+    src/core/version.cpp
+    src/render/backend_registry.cpp
+)
+
+target_include_directories(sbp_core
+    PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+           $<INSTALL_INTERFACE:include>)
+
+target_compile_definitions(sbp_core PUBLIC SBP_GIT_SHA="${SBP_GIT_SHA}")
+
+if(MSVC)
+    target_compile_options(sbp_core PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    if(SBP_WERROR)
+        target_compile_options(sbp_core PRIVATE /WX)
+    endif()
+else()
+    target_compile_options(sbp_core PRIVATE -Wall -Wextra -Wpedantic
+                                             -Wshadow -Wconversion -Wsign-conversion)
+    if(SBP_WERROR)
+        target_compile_options(sbp_core PRIVATE -Werror)
+    endif()
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(sbp_core PRIVATE -fno-omit-frame-pointer)
+    endif()
+endif()
+
+# ---------------------------------------------------------------- CLI
+if(SBP_BUILD_CLI)
+    add_executable(sbp src/cli/main.cpp)
+    target_link_libraries(sbp PRIVATE sbp_core)
+    set_target_properties(sbp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
+
+# ---------------------------------------------------------------- tests
+if(SBP_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+# ---------------------------------------------------------------- benchmark
+if(SBP_BUILD_BENCH)
+    add_subdirectory(bench)
+endif()
+
+# ---------------------------------------------------------------- python
+if(SBP_BUILD_PYTHON)
+    add_subdirectory(bindings/python)
+endif()
+
+# ---------------------------------------------------------------- mcp
+if(SBP_BUILD_MCP)
+    add_subdirectory(src/mcp)
+endif()

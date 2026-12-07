@@ -1,0 +1,124 @@
+{
+  "$schema": "https://shaderballpreview.dev/schema/naming-profile-v1.json",
+  "schema_version": 1,
+  "id": "fab",
+  "display_name": "Fab / Quixel Megascans (UE convention)",
+  "priority": 85,
+  "layout_hint": "<asset>_<map>_<resolution>  or T_<asset>_<Map>_<resolution>  e.g. T_Rock_Moss_BC_4K.png",
+  "separator": "_",
+  "profile_bonus": 0.08,
+  "split_packed_maps": true,
+  "map_tokens": [
+    "t", "bc", "basecolor", "base_color", "albedo", "d", "diffuse",
+    "n", "normal", "normalmap", "nor", "nrm",
+    "orm", "rma", "ao", "r", "roughness", "rough", "m", "metallic", "metalness",
+    "h", "height", "displacement", "disp", "bump", "cavity",
+    "e", "emissive", "emission", "opacity", "alpha", "masks",
+    "1k", "2k", "4k", "8k", "16k"
+  ],
+  "rules": [
+    {
+      "id": "fab.basecolor_long",
+      "role": "BaseColor",
+      "pattern": "(?i)(?:^|[_\\-])(?:basecolor|base_color|albedo|diffuse)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 100,
+      "weight": 1.0,
+      "colorspace": "Srgb"
+    },
+    {
+      "id": "fab.basecolor_bc",
+      "role": "BaseColor",
+      "pattern": "(?i)(?:^|[_\\-])(?:bc|d)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 94,
+      "weight": 0.9,
+      "colorspace": "Srgb",
+      "note": "Single-letter map codes are authoritative only because the profile also matches the T_<asset>_<code>_<res> layout; weight is lowered to reflect that."
+    },
+    {
+      "id": "fab.normal_n",
+      "role": "Normal",
+      "pattern": "(?i)(?:^|[_\\-])(?:n|normal|normalmap|nor|nrm)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 99,
+      "weight": 1.0,
+      "colorspace": "Raw",
+      "note": "UE/Fab normals are DirectX (green = -Y); flag normalize_green for Vulkan."
+    },
+    {
+      "id": "fab.orm",
+      "role": "Roughness",
+      "pattern": "(?i)(?:^|[_\\-])(?:orm|rma)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 100,
+      "weight": 1.0,
+      "colorspace": "Linear",
+      "packed_channels": "R=AmbientOcclusion,G=Roughness,B=Metallic",
+      "note": "Megascans ORM: R=AO, G=Roughness, B=Metallic. RMA variants are detected and re-ordered at decode time."
+    },
+    {
+      "id": "fab.roughness",
+      "role": "Roughness",
+      "pattern": "(?i)(?:^|[_\\-])(?:roughness|rough|r)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 96,
+      "weight": 1.0,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "fab.metallic",
+      "role": "Metallic",
+      "pattern": "(?i)(?:^|[_\\-])(?:metallic|metalness|metal|m)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 96,
+      "weight": 1.0,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "fab.ao",
+      "role": "AmbientOcclusion",
+      "pattern": "(?i)(?:^|[_\\-])(?:ao|ambient[_\\- ]?occlusion|occ)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 95,
+      "weight": 0.95,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "fab.height",
+      "role": "Height",
+      "pattern": "(?i)(?:^|[_\\-])(?:h|height|displacement|disp|bump)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 94,
+      "weight": 0.95,
+      "colorspace": "Raw",
+      "note": "Megascans displacement is 16-bit; never sRGB decode."
+    },
+    {
+      "id": "fab.emissive",
+      "role": "Emissive",
+      "pattern": "(?i)(?:^|[_\\-])(?:e|emissive|emission)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 90,
+      "weight": 0.9,
+      "colorspace": "Srgb"
+    },
+    {
+      "id": "fab.opacity",
+      "role": "Opacity",
+      "pattern": "(?i)(?:^|[_\\-])(?:opacity|alpha|mask|masks)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 88,
+      "weight": 0.85,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "fab.cavity",
+      "role": "AmbientOcclusion",
+      "pattern": "(?i)(?:^|[_\\-])cavity(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 80,
+      "weight": 0.7,
+      "colorspace": "Linear",
+      "note": "Cavity is a tighter AO variant; kept as a low-weight AO hint."
+    },
+    {
+      "id": "fab.specular",
+      "role": "Specular",
+      "pattern": "(?i)(?:^|[_\\-])(?:specular|spec)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 84,
+      "weight": 0.8,
+      "colorspace": "Linear"
+    }
+  ],
+  "aliases": ["fab", "megascans", "quixel", "bridge", "ue"]
+}

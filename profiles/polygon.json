@@ -1,0 +1,106 @@
+{
+  "$schema": "https://shaderballpreview.dev/schema/naming-profile-v1.json",
+  "schema_version": 1,
+  "id": "polygon",
+  "display_name": "Poliigon / marketplace naming (separator tolerant)",
+  "priority": 70,
+  "layout_hint": "<asset>[_|-]<map>[_|-]<resolution>  e.g. brick_wall_02-basecolor-2K.jpg",
+  "separator": "_|-",
+  "profile_bonus": 0.05,
+  "split_packed_maps": false,
+  "map_tokens": [
+    "basecolor", "base_color", "base-color", "albedo", "diffuse", "col",
+    "normal", "normalgl", "normaldx", "nrm", "nor",
+    "roughness", "rough", "glossiness", "gloss",
+    "metallic", "metalness", "metal",
+    "ao", "ambientocclusion", "ambient_occlusion",
+    "height", "displacement", "disp", "bump",
+    "specular", "spec", "reflection",
+    "opacity", "alpha", "masks", "emissive", "emission",
+    "2k", "4k", "6k", "8k"
+  ],
+  "rules": [
+    {
+      "id": "polygon.basecolor",
+      "role": "BaseColor",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:base[_\\-\\s]?colou?r|albedo|diffuse|col)(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 100,
+      "weight": 1.0,
+      "colorspace": "Srgb"
+    },
+    {
+      "id": "polygon.normal",
+      "role": "Normal",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:normal|nrm|nor)(?:[_\\-]?(?:gl|dx|ogl))?(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 99,
+      "weight": 1.0,
+      "colorspace": "Raw"
+    },
+    {
+      "id": "polygon.roughness",
+      "role": "Roughness",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:roughness|rough|rgh|r)(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 97,
+      "weight": 1.0,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "polygon.metallic",
+      "role": "Metallic",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:metallic|metalness|metal|mtl|m)(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 97,
+      "weight": 1.0,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "polygon.ao",
+      "role": "AmbientOcclusion",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:ao|ambient[_\\-\\s]?occlusion|occ)(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 95,
+      "weight": 0.95,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "polygon.height",
+      "role": "Height",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:height|displacement|disp|bump|h)(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 94,
+      "weight": 0.95,
+      "colorspace": "Raw"
+    },
+    {
+      "id": "polygon.glossiness",
+      "role": "Glossiness",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:glossiness|gloss|gls)(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 92,
+      "weight": 0.9,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "polygon.specular",
+      "role": "Specular",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:specular|spec|reflection|refl)(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 92,
+      "weight": 0.9,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "polygon.emissive",
+      "role": "Emissive",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:emissive|emission|emit)(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 90,
+      "weight": 0.9,
+      "colorspace": "Srgb"
+    },
+    {
+      "id": "polygon.opacity",
+      "role": "Opacity",
+      "pattern": "(?i)(?:^|[_\\-\\s])(?:opacity|alpha|mask|masks)(?:[_\\-\\s]?(?:\\d{1,2}k|\\d{3,4}))?$",
+      "priority": 88,
+      "weight": 0.85,
+      "colorspace": "Linear"
+    }
+  ],
+  "aliases": ["polygon", "poliigon", "marketplace"],
+  "_comment": "假设说明：polygon 配置覆盖以 _ 与 - 混用分隔符的商城命名习惯。若实际素材库使用其他命名方言，直接覆盖本文件即可生效，无需重新编译。"
+}

@@ -1,0 +1,142 @@
+{
+  "$schema": "https://shaderballpreview.dev/schema/naming-profile-v1.json",
+  "schema_version": 1,
+  "id": "gsg",
+  "display_name": "GSG / Greyscale Gorilla Texture Kit",
+  "priority": 80,
+  "layout_hint": "<asset>_<Map>.<ext>  e.g. Wood_Planks_BaseColor.png",
+  "separator": "_",
+  "profile_bonus": 0.05,
+  "split_packed_maps": false,
+  "map_tokens": [
+    "basecolor", "base_color", "base-colour", "diffuse", "diff", "albedo", "color", "colour",
+    "roughness", "rough", "rgh",
+    "metallic", "metalness", "metal",
+    "normal", "norm", "nrm", "nor", "normalgl", "normaldx",
+    "height", "displacement", "disp", "bump",
+    "ao", "ambientocclusion", "occlusion",
+    "specular", "spec", "glossiness", "gloss",
+    "emissive", "emission", "emit",
+    "opacity", "alpha", "transmission", "ior", "sheen", "clearcoat", "anisotropy",
+    "1k", "2k", "4k", "8k", "16k"
+  ],
+  "rules": [
+    {
+      "id": "gsg.basecolor",
+      "role": "BaseColor",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:base[_\\- ]?colou?r|albedo|diffuse|diff|colou?r)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 100,
+      "weight": 1.0,
+      "colorspace": "Srgb",
+      "note": "GSG uses PascalCase map tags; base color is always sRGB encoded."
+    },
+    {
+      "id": "gsg.roughness",
+      "role": "Roughness",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:roughness|rough|rgh|r)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 98,
+      "weight": 1.0,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "gsg.metallic",
+      "role": "Metallic",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:metal(?:lic|ness)?|mtl|m)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 97,
+      "weight": 1.0,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "gsg.normal",
+      "role": "Normal",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:normal|norm|nrm|nor|n)(?:[_\\-]?(?:gl|dx|ogl|directx))?(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 99,
+      "weight": 1.0,
+      "colorspace": "Raw",
+      "note": "OpenGL (+Y) assumed unless the filename explicitly says _dx."
+    },
+    {
+      "id": "gsg.height",
+      "role": "Height",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:height|displacement|disp|bump|hgt|h)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 96,
+      "weight": 0.95,
+      "colorspace": "Raw",
+      "note": "GSG ships 16-bit EXR displacement for parallax; may arrive as .exr."
+    },
+    {
+      "id": "gsg.ao",
+      "role": "AmbientOcclusion",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:ao|ambient[_\\- ]?occlusion|occlusion|occ)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 96,
+      "weight": 0.95,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "gsg.emissive",
+      "role": "Emissive",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:emissive|emission|emit|e)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 94,
+      "weight": 0.9,
+      "colorspace": "Srgb"
+    },
+    {
+      "id": "gsg.specular",
+      "role": "Specular",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:specular|spec|refl)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 92,
+      "weight": 0.9,
+      "colorspace": "Linear",
+      "note": "Presence of a specular map flips the set to SpecularGlossiness interpretation."
+    },
+    {
+      "id": "gsg.glossiness",
+      "role": "Glossiness",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:glossiness|gloss|gls)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 92,
+      "weight": 0.9,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "gsg.opacity",
+      "role": "Opacity",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:opacity|alpha|mask|cutout)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 90,
+      "weight": 0.85,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "gsg.clearcoat",
+      "role": "Clearcoat",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:clearcoat|coat)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 88,
+      "weight": 0.8,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "gsg.sheen",
+      "role": "Sheen",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:sheen)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 88,
+      "weight": 0.8,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "gsg.transmission",
+      "role": "Transmission",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:transmission|translucency|translucent)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 88,
+      "weight": 0.8,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "gsg.ior",
+      "role": "Ior",
+      "pattern": "(?i)(?:^|[_\\-. ])(?:ior|index[_\\- ]?of[_\\- ]?refraction)(?:[ _\\-]?\\d{1,2})?$",
+      "priority": 86,
+      "weight": 0.8,
+      "colorspace": "Raw"
+    }
+  ],
+  "aliases": ["gsg", "greyscalegorilla", "texturekit"]
+}

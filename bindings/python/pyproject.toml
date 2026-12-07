@@ -1,0 +1,31 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.12"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "sbp"
+version = "0.0.1"
+description = "Lightweight GPU shader-ball preview generator for PBR texture sets"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+classifiers = [
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics :: 3D Rendering",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+
+[tool.scikit-build]
+cmake.args = [
+    "-DSBP_BUILD_PYTHON=ON",
+    "-DSBP_BUILD_CLI=OFF",
+    "-DSBP_BUILD_TESTS=OFF",
+    "-DSBP_BUILD_MCP=OFF",
+]
+wheel.packages = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

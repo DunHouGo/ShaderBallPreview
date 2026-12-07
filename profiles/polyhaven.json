@@ -1,0 +1,112 @@
+{
+  "$schema": "https://shaderballpreview.dev/schema/naming-profile-v1.json",
+  "schema_version": 1,
+  "id": "polyhaven",
+  "display_name": "Poly Haven / ambientCG-style library",
+  "priority": 90,
+  "layout_hint": "textures/<asset>_<map>_<resolution>.<ext>  e.g. rock_boulder_02_diff_4k.jpg",
+  "separator": "_",
+  "profile_bonus": 0.10,
+  "split_packed_maps": true,
+  "map_tokens": [
+    "diff", "nor_gl", "nor_dx", "arm", "ao", "rough", "metal", "disp", "spec",
+    "bump", "opacity", "emis", "emission", "1k", "2k", "4k", "8k", "16k"
+  ],
+  "rules": [
+    {
+      "id": "polyhaven.diff",
+      "role": "BaseColor",
+      "pattern": "(?i)(?:^|[_\\-])(?:diff|diffuse|albedo|col)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 100,
+      "weight": 1.0,
+      "colorspace": "Srgb",
+      "note": "Resolution token is part of the canonical filename, not the asset name."
+    },
+    {
+      "id": "polyhaven.nor_gl",
+      "role": "Normal",
+      "pattern": "(?i)(?:^|[_\\-])nor_gl(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 100,
+      "weight": 1.0,
+      "colorspace": "Raw",
+      "note": "Poly Haven ships nor_gl (OpenGL, +Y up) as the default normal map."
+    },
+    {
+      "id": "polyhaven.nor_dx",
+      "role": "Normal",
+      "pattern": "(?i)(?:^|[_\\-])nor_dx(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 99,
+      "weight": 1.0,
+      "colorspace": "Raw",
+      "note": "DirectX normal map; green channel must be flipped for Vulkan/OpenGL shading."
+    },
+    {
+      "id": "polyhaven.arm",
+      "role": "Roughness",
+      "pattern": "(?i)(?:^|[_\\-])arm(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 100,
+      "weight": 1.0,
+      "colorspace": "Linear",
+      "packed_channels": "R=AmbientOcclusion,G=Roughness,B=Metallic",
+      "note": "Packed ARM: R=AO, G=Roughness, B=Metallic. Expands into three bindings that share one decoded texture."
+    },
+    {
+      "id": "polyhaven.ao",
+      "role": "AmbientOcclusion",
+      "pattern": "(?i)(?:^|[_\\-])ao(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 92,
+      "weight": 0.9,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "polyhaven.rough",
+      "role": "Roughness",
+      "pattern": "(?i)(?:^|[_\\-])rough(?:ness)?(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 95,
+      "weight": 1.0,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "polyhaven.metal",
+      "role": "Metallic",
+      "pattern": "(?i)(?:^|[_\\-])metal(?:lic|ness)?(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 95,
+      "weight": 1.0,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "polyhaven.disp",
+      "role": "Height",
+      "pattern": "(?i)(?:^|[_\\-])(?:disp|displacement|height|bump)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 94,
+      "weight": 0.95,
+      "colorspace": "Raw",
+      "note": "16-bit PNG or EXR; must not be sRGB decoded."
+    },
+    {
+      "id": "polyhaven.emis",
+      "role": "Emissive",
+      "pattern": "(?i)(?:^|[_\\-])(?:emis|emission|emissive)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 90,
+      "weight": 0.9,
+      "colorspace": "Srgb"
+    },
+    {
+      "id": "polyhaven.opacity",
+      "role": "Opacity",
+      "pattern": "(?i)(?:^|[_\\-])(?:opacity|alpha|mask)(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 88,
+      "weight": 0.85,
+      "colorspace": "Linear"
+    },
+    {
+      "id": "polyhaven.spec",
+      "role": "Specular",
+      "pattern": "(?i)(?:^|[_\\-])spec(?:ular)?(?:_(?:1k|2k|4k|8k|16k))?$",
+      "priority": 86,
+      "weight": 0.85,
+      "colorspace": "Linear"
+    }
+  ],
+  "aliases": ["polyhaven", "ambientcg", "hdri"]
+}

@@ -1,0 +1,28 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.exr binary
+*.hdr binary
+*.ktx2 binary
+*.spv binary
+*.blend binary
+*.gltf binary
+*.glb binary
+
+*.cpp   text eol=lf
+*.hpp   text eol=lf
+*.h     text eol=lf
+*.c     text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.py    text eol=lf
+*.glsl  text eol=lf
+.vert   text eol=lf
+.frag   text eol=lf
+.comp   text eol=lf
+
+*.bat   text eol=crlf
+*.ps1   text eol=crlf
