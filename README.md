@@ -381,7 +381,7 @@ CPU 256²/32spp 约 28 ms；批量 1000 套 96 图/s。
 - [M2/M3 完成汇报](docs/M2_M3_REPORT.md) — 实测数据、验收对照与已知风险
 - [PBR 命名与识别算法](docs/PBR_RECOGNITION.md)
 - [性能基准方案](docs/BENCHMARK_PLAN.md)
-- ADR：[0001 渲染后端](docs/adr/0001-render-backend.md)、[0002 Metal 后端](docs/adr/0002-metal-backend.md)、[0003 轻量产物取舍](docs/adr/0003-lightweight-artifact.md)
+- ADR：[0001 渲染后端](docs/adr/0001-render-backend.md)、[0002 Metal 后端](docs/adr/0002-metal-backend.md)、[0003 轻量产物取舍](docs/adr/0003-lightweight-artifact.md)、[0004 Rust 改写评估](docs/adr/0004-rust-rewrite-assessment.md)
 
 许可：MIT（仓库根 `LICENSE` 文件待补）。第三方库遵循各自许可（stb 公共领域、nlohmann/json MIT、tinyexr BSD-3、miniz MIT、Dear ImGui MIT）。
 示例素材 `examples/plank_flooring_04` 来自 Poly Haven，CC0。
