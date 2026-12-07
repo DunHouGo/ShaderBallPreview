@@ -102,13 +102,14 @@ sbp batch examples --out examples/out/batch --width 512 --spp 16 --workers 4
 sbp batch examples --out examples/out/batch --json
 ```
 
-## 5. 已知限制（本示例相关）
+## 5. 本示例的解码情况
 
-1. **EXR 暂不解码**：`nor_gl_1k.exr` 与 `rough_1k.exr` 使用 DWA 压缩，当前构建只内置 PNG/JPG 解码器（stb_image）。识别结果会正确记录这两张贴图，但渲染时会回退：
-   - Roughness ← `arm_1k.jpg` 的 G 通道
-   - Normal ← 由 `disp_1k.png`（16-bit）做凹凸推导
+1. **EXR 已可解码**（构建时启用 OpenEXR，默认开启）：
+   - `nor_gl_1k.exr`（DWAA，RGB half）→ 法线图，实测 R/G 均值 0.502、B 均值 0.999，起伏约 ±0.07（平板木材特征）
+   - `rough_1k.exr`（DWAA，Y half）→ 粗糙度，范围 0.22–0.80
    
-   控制台会给出 `texture-unreadable` 与 `normal-map-missing` 警告。接入 EXR 读取器（tinyexr + DWA，或 OpenEXR 可选依赖）在 M2.1。
+   两者现在直接参与着色；`disp_1k.png`（16-bit）继续提供大尺度沟槽，与法线**叠加**。
+   未启用 OpenEXR 时会回退：Roughness ← `arm.G`，Normal ← 置换凹凸，并给出 `texture-unreadable` 警告。
 2. **CPU 后端**：GPU 后端（Vulkan/MoltenVK）尚未接线，当前自动降级到 CPU，`--json` 中 `fell_back=true` 并给出原因。渲染质量不受影响（同一套解析式着色），延迟高于 GPU 预算。
 3. **法线约定**：`nor_gl` → `opengl`；若换成 `nor_dx`，侧车会记录 `directx`，渲染前自动翻转绿通道。
 
