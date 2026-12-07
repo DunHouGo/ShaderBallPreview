@@ -111,7 +111,7 @@ L = BRDF_GGX(N,V,L_key) · keyRadiance              // 主光，含球体遮挡
 |------|------|------|
 | `--tiling <f>` | 2.0 | UV 在球面上的重复次数 |
 | `--normal-strength <f>` | 1.0 | 法线图强度，0 关闭 |
-| `--height-strength <f>` | 0.35 | 置换图转凹凸的强度（无法线图时生效） |
+| `--height-strength <f>` | 0.35 | 置换图转凹凸的强度；与法线图**叠加**而非替代（0 关闭） |
 | `--bg gradient｜solid｜transparent` | gradient | 背景模式 |
 | `--bg-color <hex>` | 0C0D0F | solid 模式的背景色，如 `1A1A1E` |
 | `--no-floor` | — | 关闭地面与接触阴影 |
@@ -168,18 +168,35 @@ sbp render path/to/set/textures/set.pbr.json --out preview.png
 | 项 | 支持 |
 |----|------|
 | 平台 | macOS 13+（arm64/x86_64）、Windows 10/11 x64 |
-| 读取 | PNG（8/16-bit）、JPG、BMP |
+| 读取 | PNG（8/16-bit）、JPEG、BMP、TGA、PSD、GIF、HDR、EXR* |
 | 输出 | PNG、JPG |
-| 暂不支持 | EXR（含 DWA 压缩）、TGA、TIFF、HDR、KTX2 |
+| 暂不支持 | TIFF、KTX2 |
 
-EXR 缺失的影响与替代路径见 `examples/README.md` §5。
+\* EXR 需在构建时启用 OpenEXR（`SBP_WITH_EXR=ON`，默认开启，找到即用）。支持任意压缩（NONE/RLE/ZIP/ZIPS/PIZ/**DWAA/DWAB**）、扫描线或 tiled、RGB(A) 或仅 Y 通道。EXR 数据按线性读取，不做 sRGB 解码。
+
+### 启用 EXR
+
+```bash
+# 系统包（推荐）
+brew install openexr                       # macOS
+vcpkg install openexr:x64-windows          # Windows
+sudo apt install libopenexr-dev libimath-dev   # Debian/Ubuntu
+
+# 或从源码装到 out/deps/openexr（无包管理器时）
+./tools/build_openexr.sh
+
+# 然后重新配置即可看到：-- EXR decoding: enabled (OpenEXR 3.2.4)
+cmake --preset macos-release
+```
+
+未启用时行为：EXR 绑定仍会被识别并写入侧车，渲染阶段给出 `texture-unreadable` 警告并回退（粗糙度取 `arm.G`、法线用置换图做凹凸），生成流程不中断。
 
 ---
 
 ## 8. 常见问题
 
 **Q：球体看起来像"糊"了一层？**
-A：多数是法线图未被读取，渲染退化为置换凹凸（控制台有 `normal-map-missing`）。改用 PNG 法线图或等待 EXR 支持。
+A：先看控制台是否有 `texture-unreadable`——若 EXR 未被解码，法线会退化为置换凹凸。启用 OpenEXR 后重试（§7）。若法线图本身起伏很小（如平板木材 ±0.07），属于素材特征，可调 `--normal-strength 2.0` 观察。
 
 **Q：贴图被识别成两套？**
 A：分辨率 token 未落在末尾（如 `2048_brick_albedo.png`）。命名规范要求分辨率在尾部，或直接 `--profile` 限定方言后重试。

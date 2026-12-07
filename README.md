@@ -48,6 +48,7 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify 
 | `SBP_BUILD_CLI` | ON | 生成 `sbp` 可执行体 |
 | `SBP_BUILD_TESTS` | ON | 冒烟测试 + 端到端管线测试 |
 | `SBP_ENABLE_VULKAN` | OFF | 启用 GPU 后端（M2 接线后生效） |
+| `SBP_WITH_EXR` | ON | 找到 OpenEXR 时启用 EXR 解码（DWA/DWAB 亦支持） |
 | `SBP_BUILD_PYTHON` | OFF | pybind11 模块（M4） |
 | `SBP_BUILD_MCP` | OFF | MCP stdio 服务器（M4） |
 | `SBP_BUILD_BENCH` | OFF | 基准测试目标（M5） |
@@ -109,11 +110,26 @@ docs/            开发计划、使用手册、识别规范、基准方案、ADR
 
 ---
 
+## 图片格式
+
+| 格式 | 支持 | 说明 |
+|------|------|------|
+| PNG | ✅ | 8/16-bit，含 16-bit 位移图 |
+| JPEG | ✅ | 8-bit |
+| EXR | ✅* | 任意压缩（ZIP/PIZ/**DWAA/DWAB**）、扫描线或 tiled、RGB(A) 或 Y 通道；需 OpenEXR |
+| HDR | ✅ | Radiance RGBE，按线性浮点读取 |
+| BMP / TGA / PSD / GIF | ✅ | 经 stb_image |
+| TIFF | ❌ | 内置解码器不覆盖，建议转 PNG/EXR |
+
+\* 通过 `-DSBP_WITH_EXR=ON`（默认）并在系统安装 OpenEXR 后启用：
+`brew install openexr`、`vcpkg install openexr:x64-windows`、`apt install libopenexr-dev`。
+无网络/无包管理器时可用 `tools/build_openexr.sh` 构建到 `out/deps/openexr`（仓库外，已被忽略）。
+
 ## 已知限制
 
-1. **EXR（DWA）暂不解码**：内置解码器只覆盖 PNG/JPG。示例套图的 `nor_gl.exr` / `rough.exr` 会被正确识别并写入侧车，但渲染时回落为 `arm.G` 粗糙度 + 置换凹凸法线，并输出警告。
-2. **GPU 后端未接线**：`available_backends()` 目前只有 `cpu`，`--json` 报告 `fell_back=true`。
-3. **预览而非最终质量**：解析式单次散射着色（GGX 直射 + 程序化影棚 IBL），不是路径追踪；用于快速看材质，不用于出大图。
+1. **GPU 后端未接线**：`available_backends()` 目前只有 `cpu`，`--json` 报告 `fell_back=true`。
+2. **预览而非最终质量**：解析式单次散射着色（GGX 直射 + 程序化影棚 IBL），不是路径追踪；用于快速看材质，不用于出大图。
+3. **法线与置换叠加**：法线图提供细部纹理方向，置换图提供大尺度沟槽；两者同时生效（`--normal-strength` / `--height-strength` 可分别关闭）。
 
 ---
 
