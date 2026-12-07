@@ -24,6 +24,11 @@ option(SBP_BUILD_CLI      "Build the sbp command-line tool"      ON)
 option(SBP_BUILD_PYTHON   "Build the pybind11 Python module"     OFF)
 option(SBP_BUILD_MCP      "Build the MCP stdio server"           OFF)
 option(SBP_BUILD_TESTS    "Build unit and integration tests"      ON)
+if(APPLE)
+    option(SBP_BUILD_GUI  "Build the interactive lighting editor (Dear ImGui + Metal)" ON)
+else()
+    option(SBP_BUILD_GUI  "Build the interactive lighting editor (Dear ImGui + Metal)" OFF)
+endif()
 option(SBP_BUILD_BENCH    "Build micro benchmarks"                OFF)
 option(SBP_ENABLE_VULKAN  "Enable the Vulkan/MoltenVK backend"    OFF)
 option(SBP_WITH_EXR       "Decode EXR textures when OpenEXR is found" ON)
@@ -113,6 +118,7 @@ add_library(sbp_core STATIC
     src/render/backend_registry.cpp
     src/render/cpu_backend.cpp
     src/render/image_io.cpp
+    src/render/settings_io.cpp
     src/render/exr_tiny.cpp
     src/render/tiff_io.cpp
     ${PROJECT_SOURCE_DIR}/third_party/miniz/miniz.c
@@ -180,6 +186,43 @@ else()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         target_compile_options(sbp_core PRIVATE -fno-omit-frame-pointer)
     endif()
+endif()
+
+# ---------------------------------------------------------------- GUI
+# An interactive lighting editor, kept out of the CLI artifact (ADR 0003 §4).
+# Dear ImGui + the native Metal backend: one extra binary, still no runtime.
+if(APPLE AND SBP_BUILD_GUI)
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 23)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+
+    add_library(sbp_imgui STATIC
+        third_party/imgui/imgui.cpp
+        third_party/imgui/imgui_draw.cpp
+        third_party/imgui/imgui_tables.cpp
+        third_party/imgui/imgui_widgets.cpp
+        third_party/imgui/backends/imgui_impl_metal.mm
+        third_party/imgui/backends/imgui_impl_osx.mm
+    )
+    target_include_directories(sbp_imgui PUBLIC
+        ${PROJECT_SOURCE_DIR}/third_party/imgui
+        ${PROJECT_SOURCE_DIR}/third_party/imgui/backends)
+    target_link_libraries(sbp_imgui PUBLIC
+        "-framework Cocoa" "-framework Metal" "-framework MetalKit"
+        "-framework QuartzCore" "-framework GameController" "-framework Foundation")
+    # Vendored code: not held to this project's warning policy.
+    set_source_files_properties(
+        third_party/imgui/backends/imgui_impl_metal.mm
+        third_party/imgui/backends/imgui_impl_osx.mm
+        PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+
+    add_executable(sbp-gui src/gui/main.mm)
+    target_link_libraries(sbp-gui PRIVATE sbp_core sbp_imgui)
+    target_include_directories(sbp-gui PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
+    set_source_files_properties(src/gui/main.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_target_properties(sbp-gui PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    message(STATUS "GUI editor: enabled (Dear ImGui + Metal)")
 endif()
 
 # ---------------------------------------------------------------- CLI

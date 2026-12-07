@@ -2,11 +2,15 @@
 
 轻量级 PBR 材质球预览图生成器。扫描贴图库 → 识别 PBR 套图 → 渲染材质球 → 批量出图。
 
-C++23 实现，覆盖 Windows 与 macOS；提供 CLI，规划中提供 Python 绑定与 MCP 接口。
+C++23 实现，覆盖 Windows 与 macOS；提供 CLI 与 macOS 图形编辑器（`sbp-gui`），规划中提供 Python 绑定与 MCP 接口。
 
 | 纯色背景（默认） | 影棚地面（`--bg gradient --floor`） |
 |---|---|
 | ![纯色背景](docs/images/plank_flooring_04_preview.png) | ![影棚](docs/images/plank_flooring_04_studio.png) |
+
+图形编辑器（拖动滑杆实时预览，松手 0.3 s 出全质量图）：
+
+![GUI 编辑器](docs/images/gui_editor_studio.png)
 
 ---
 
@@ -25,6 +29,7 @@ Windows 仅有 CPU 后端（D3D12 待接线）。
 | M2.1 | EXR 读取（内置 tinyexr + 可选 OpenEXR/DWA） | ✅ 完成 |
 | M2.2 | 贴图格式（含 TIFF、EXR 写出） | ✅ 完成（KTX2 未覆盖） |
 | M2.6 | 去掉 EXR 分发依赖（内置 tinyexr + miniz） | ✅ 完成（精简版 683 KB，0 依赖） |
+| M2.7 | GUI 编辑器（Dear ImGui + Metal）：实时调光、套图切换、导出、预设 | ✅ 完成（macOS；独立 `sbp-gui`，约 2.0 MB） |
 | M3 | 批量引擎 + 续跑 + `sbp batch` | ✅ 完成（1000 套 96 图/s，续跑 100% 跳过） |
 | M4 | Python 绑定 + MCP 工具 | ⏳ 待做 |
 | M5 | 基准测试与性能门禁 | ⏳ 待做 |
@@ -56,6 +61,7 @@ cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify 
 |------|------|------|---------|
 | 精简版 | `cmake --preset macos-lite` | **683 KB**（strip 后） | 0 |
 | 完整版 | `cmake --preset macos-release` | 1.1 MB | OpenEXR 系 5 个 dylib ≈ 6.7 MB（仅 DWA 需要） |
+| 图形编辑器 | `macos-release` 附带 `sbp-gui` | 2.0 MB | 0（Dear ImGui 静态链接，Metal 为系统框架） |
 
 Metal 是系统框架、MSL 内嵌在二进制里（≈15 KB），渲染后端本身不产生分发字节。
 内置 tinyexr + miniz 覆盖了常见的 ZIP/ZIPS/PIZ EXR，所以精简版**能读 EXR 且无任何额外依赖**；
@@ -66,6 +72,7 @@ Metal 是系统框架、MSL 内嵌在二进制里（≈15 KB），渲染后端�
 | 选项 | 默认 | 说明 |
 |------|------|------|
 | `SBP_BUILD_CLI` | ON | 生成 `sbp` 可执行体 |
+| `SBP_BUILD_GUI` | macOS ON | 生成 `sbp-gui` 图形编辑器（lite 预设关闭） |
 | `SBP_BUILD_TESTS` | ON | 冒烟测试 + 端到端管线测试 |
 | `SBP_ENABLE_VULKAN` | OFF | Vulkan 后端（ADR 0003 后为可选路径，尚未接线） |
 | `SBP_WITH_EXR` | ON | 找到 OpenEXR 时启用 DWA/DWAB 解码（ZIP 系由内置 tinyexr 负责） |
@@ -116,6 +123,10 @@ sbp render examples/plank_flooring_04 --out renders/key2.png \
 
 # 4. 批量
 sbp batch examples --out renders/batch --width 512 --workers 4 --json
+
+# 4b. 图形编辑器：拖动滑杆实时预览，可保存/应用预设、导出 PNG/EXR
+sbp-gui --library examples/plank_flooring_04
+#    离屏截图（布局回归，不弹窗）：sbp-gui --capture /tmp/ui.png --frames 150
 
 # 5. 直接渲染已识别的配置（跳过重新识别）
 sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json --out renders/cfg.png

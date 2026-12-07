@@ -274,7 +274,52 @@ sbp batch <library> --out renders/ --width 512 --spp 16 --workers 4
 
 ---
 
-## 6. 配置文件（PBR JSON）
+## 6. GUI 编辑器（sbp-gui）
+
+```bash
+out/build/macos-release/bin/sbp-gui                        # 打开编辑器
+out/build/macos-release/bin/sbp-gui --library libs/ --backend cpu
+```
+
+窗口分三块：左侧参数区、右侧预览、底部状态行。预览与导出使用同一条渲染/编码路径，
+所见即所得。
+
+| 交互 | 行为 |
+|------|------|
+| 拖动滑杆 / 改颜色 | 60 ms 后提交 **640px / 4spp 草稿**，拖动过程中持续刷新 |
+| 停止操作 320 ms | 自动用当前宽高与 `--spp` 提交**全质量**渲染 |
+| 切换材质套图 / 环境贴图 | 立即重新 `prepare`（重新解码贴图），随后草稿 + 全质量 |
+| 状态行 | 后端、图像尺寸、**实际**采样数、单帧耗时；降级时显示原因 |
+
+面板分区：**材质套图**（目录、扫描、浏览、套图下拉、绑定明细）、**灯光**（主光方位/仰角/强度/尺寸/颜色、
+补光、轮廓、平坦环境、影棚地面）、**环境**（HDR/EXR 选择、强度、旋转）、**背景与相机**（模式、背景色、
+曝光、色调映射、相机方位/俯仰/距离/视野）、**材质响应**（平铺、法线强度、置换强度）、
+**输出与后端**（宽、高、采样、Metal/CPU、导出 PNG/EXR）、**预设**。
+
+| 项 | 说明 |
+|----|------|
+| 灯光颜色 | 用十六进制/取色器按 **sRGB** 编辑，内部转线性；背景色本身就是显示空间值 |
+| 预设 | 存到 `~/Library/Application Support/ShaderBallPreview/presets/<name>.json`，schema 与 `settings_io` 一致（M4 的 Python/MCP 会复用），可保存 / 应用 / 删除 / 恢复默认 |
+| 导出 | 保存面板选择路径；导出任务在后台按全质量渲染后写盘，不阻塞界面 |
+| 体积 | `sbp-gui` 约 2.0 MB，独立可执行体；`macos-lite` 预设不构建它 |
+
+![GUI 编辑器](images/gui_editor_studio.png)
+
+**离屏截图（布局回归）**：
+
+```bash
+sbp-gui --capture /tmp/ui.png --frames 150 --settings preset.json
+```
+
+在离屏 1440×900 纹理上渲染 UI 并保存 PNG，不依赖窗口可见性，也不受屏幕录制权限限制；
+`--frames` 控制等待帧数（让首帧与全质量帧都就绪）。CI 暂未接入（依赖 Metal 设备）。
+
+**限制**：只做预览与调参，不含材质编辑/节点图；macOS 独占（Windows 无 GUI）；
+中文字形在运行时从系统 PingFang 加载（不分发字体文件），系统无中文字体时界面回退英文。
+
+---
+
+## 7. 配置文件（PBR JSON）
 
 `render` 接受 `.pbr.json` 作为输入，等价于"用识别结果渲染，不再推断"：
 
@@ -286,7 +331,7 @@ sbp render path/to/set/textures/set.pbr.json --out preview.png
 
 ---
 
-## 7. 平台与格式支持
+## 8. 平台与格式支持
 
 | 项 | 支持 |
 |----|------|
@@ -326,10 +371,10 @@ cmake --preset macos-release
 
 ---
 
-## 8. 常见问题
+## 9. 常见问题
 
 **Q：球体看起来像"糊"了一层？**
-A：先看控制台是否有 `texture-unreadable`——若 EXR 未被解码，法线会退化为置换凹凸。若素材是 DWAA/DWAB，需启用 OpenEXR 后重试（§7）。若法线图本身起伏很小（如平板木材 ±0.07），属于素材特征，可调 `--normal-strength 2.0` 观察。
+A：先看控制台是否有 `texture-unreadable`——若 EXR 未被解码，法线会退化为置换凹凸。若素材是 DWAA/DWAB，需启用 OpenEXR 后重试（§8）。若法线图本身起伏很小（如平板木材 ±0.07），属于素材特征，可调 `--normal-strength 2.0` 观察。
 
 **Q：贴图被识别成两套？**
 A：分辨率 token 未落在末尾（如 `2048_brick_albedo.png`）。命名规范要求分辨率在尾部，或直接 `--profile` 限定方言后重试。

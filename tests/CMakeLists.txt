@@ -21,8 +21,12 @@ target_compile_definitions(sbp_texture_tests PRIVATE
 add_executable(sbp_batch_tests unit/batch_test.cpp)
 target_link_libraries(sbp_batch_tests PRIVATE sbp_core)
 
+add_executable(sbp_settings_tests unit/settings_test.cpp)
+target_link_libraries(sbp_settings_tests PRIVATE sbp_core)
+
 add_test(NAME sbp_smoke COMMAND sbp_tests)
 add_test(NAME sbp_pipeline COMMAND sbp_pipeline_tests)
 add_test(NAME sbp_texture COMMAND sbp_texture_tests)
 add_test(NAME sbp_batch COMMAND sbp_batch_tests)
+add_test(NAME sbp_settings COMMAND sbp_settings_tests)
 set_tests_properties(sbp_pipeline PROPERTIES TIMEOUT 120)

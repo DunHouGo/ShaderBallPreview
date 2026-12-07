@@ -99,6 +99,7 @@ ShaderBallPreview/
 │   ├── pbr/                    # 检测器、规则编译、侧车读写
 │   ├── render/                 # vulkan/ metal/ cpu/ 三个后端 + 后端注册表
 │   ├── batch/                  # 任务扇出、进度、断点续跑
+│   ├── gui/                    # Dear ImGui + Metal 图形编辑器（独立目标）
 │   └── mcp/                    # stdio JSON-RPC MCP 服务器
 ├── shaders/glsl/               # pbr.vert/frag、prefilter.comp、tonemap.frag
 ├── bindings/python/            # pybind11 模块 + pyproject.toml + pytest
@@ -133,6 +134,7 @@ ShaderBallPreview/
 | `render.vulkan` | 实例/设备/离屏目标/管线/IBL | — | 不读侧车 |
 | `render.cpu` | 简易光线-球求交 + IBL 近似 | — | 不作为默认路径 |
 | `batch` | 扇出、并发上限、进度、续跑、统计 | `BatchEngine`、`BatchReport` | 不实现渲染细节 |
+| `gui` | 交互调参、预览显示、预设与导出（独立可执行体） | — | 不含业务规则，一律走 `api.hpp`/`render.backend` |
 | `mcp` | stdio JSON-RPC、工具 schema、参数校验 | — | 不重复实现业务 |
 | `bindings.python` | 类型映射、GIL 释放、异常转换 | — | 不重复实现业务 |
 
@@ -327,6 +329,7 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 | M2.4 | 完成 | 背景模式：纯色（按 sRGB 精确输出）/ 透明 alpha / 渐变，显示空间合成；地面改为 `--floor` 显式开启；背景快速路径与半精度纹理优化 |
 | M2.5 | 完成 | 等距柱状环境贴图（HDR/EXR/PNG，CPU 预滤波 mip + 32×16 辐照度，双后端共用）；细粒度灯光：主光色/尺寸、补光色、轮廓强度、平坦环境；环境模式 CPU/GPU 一致性 41–63 dB |
 | M2.6 | 完成 | tinyexr + miniz 内置：精简版 683 KB 且 0 个非系统 dylib，常见 ZIP/PIZ EXR 无需 OpenEXR |
+| M2.7 | 完成（macOS） | GUI 编辑器 `sbp-gui`：Dear ImGui + Metal，拖动草稿（640/4spp）/ 松手全质量；套图切换、全部灯光与背景参数、Metal/CPU 切换、PNG/EXR 导出、预设 JSON（复用 `settings_io`）；离屏 `--capture` 可做布局回归 |
 | M3 | 完成（macOS） | 1000 套 @512²/16spp 4 worker：10.4 s（**96 图/s**），1000 条结果齐全，峰值 RSS 43 MB；续跑 1000/1000 跳过；错误隔离与 `--stop-on-error` 的条目完整性有测试；`max_in_flight` 信号量、图片原子写、峰值 RSS 上报 |
 | M4–M6 | 未开始 | 预设暂不启用 PYTHON/MCP 目标（骨架未落地前会让 `cmake --preset` 失败） |
 

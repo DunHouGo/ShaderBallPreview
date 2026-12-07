@@ -274,3 +274,22 @@ A  docs/M2_M3_REPORT.md                # 本汇报
 ```
 
 > 单位：毫秒（除注明外）；数据来自单机单次测量，M5 将补齐 p50/p95 与多平台对照。
+
+---
+
+## 附录 C：GUI 编辑器（2026-12-08 追加，M2.7）
+
+在 M2/M3 之后追加了一个独立可执行体 `sbp-gui`，用于直观观察预览与调整灯光。
+
+| 项 | 内容 |
+|----|------|
+| 技术选型 | Dear ImGui 1.91.8 + Metal，原生 NSWindow/MTKView；静态链接，无额外运行时 |
+| 产物体积 | `sbp-gui` 2.0 MB（与 `sbp` 分离；`macos-lite` 不构建） |
+| 交互模型 | 拖动 → 640px/4spp 草稿（60 ms 合并）；停止 320 ms → 当前宽高与 spp 的全质量渲染 |
+| 渲染路径 | 后台 worker 持有后端与已 prepare 的材质，仅材质/环境变化才重新解码；UI 不阻塞 |
+| 功能 | 套图扫描/切换、灯光（主光方位/仰角/强度/尺寸/颜色、补光、轮廓、平坦环境、地面）、环境贴图、背景与相机、平铺/法线/置换、Metal/CPU 切换、PNG/EXR 导出、预设保存/应用/删除、恢复默认 |
+| 配置互通 | 预设使用 `settings_io` 的 JSON schema（新增 `sbp_settings` 测试 5 项断言），M4 的 Python/MCP 将复用 |
+| 验证方式 | `sbp-gui --capture out.png` 在离屏 1440×900 纹理渲染 UI 并写 PNG，规避屏幕录制权限；实测首帧 640² 草稿 107 ms、全质量 768²/16spp 14.8 ms |
+| 已知限制 | 不含材质编辑/节点图；Windows 无 GUI；中文字形运行时从系统 PingFang 加载（不分发字体） |
+
+截图见 `docs/images/gui_editor_studio.png` 与 `docs/images/gui_editor_warm.png`（后者由 `--settings` 载入暖光预设生成，同时验证了预设链路）。

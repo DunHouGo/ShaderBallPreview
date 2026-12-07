@@ -60,6 +60,7 @@
         "CMAKE_BUILD_TYPE": "MinSizeRel",
         "SBP_WITH_EXR": "OFF",
         "SBP_BUILD_TESTS": "OFF",
+        "SBP_BUILD_GUI": "OFF",
         "SBP_BUILD_PYTHON": "OFF",
         "SBP_BUILD_MCP": "OFF",
         "SBP_WERROR": "ON"
@@ -108,7 +109,8 @@
       "binaryDir": "${sourceDir}/out/bench",
       "cacheVariables": {
         "SBP_BUILD_BENCH": "ON",
-        "SBP_BUILD_TESTS": "OFF"
+        "SBP_BUILD_TESTS": "OFF",
+        "SBP_BUILD_GUI": "OFF"
       }
     },
     {
@@ -120,6 +122,7 @@
         "CMAKE_BUILD_TYPE": "MinSizeRel",
         "SBP_WITH_EXR": "OFF",
         "SBP_BUILD_TESTS": "OFF",
+        "SBP_BUILD_GUI": "OFF",
         "SBP_BUILD_PYTHON": "OFF",
         "SBP_BUILD_MCP": "OFF",
         "SBP_WERROR": "ON"
