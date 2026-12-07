@@ -1,206 +1,365 @@
 # ShaderBallPreview
 
-轻量级 PBR 材质球预览图生成器。扫描贴图库 → 识别 PBR 套图 → 渲染材质球 → 批量出图。
+把一堆 PBR 贴图变成一张能看的材质球预览图。
 
-C++23 实现，覆盖 Windows 与 macOS；提供 CLI 与 macOS 图形编辑器（`sbp-gui`），规划中提供 Python 绑定与 MCP 接口。
+扫描贴图库 → 自动识别套图（BaseColor / Normal / ARM…）→ 渲染材质球 → 单张或批量出图，
+另带一个 macOS 图形编辑器，可以边拖滑杆边看效果。
 
-| 纯色背景（默认） | 影棚地面（`--bg gradient --floor`） |
+C++23 实现，产物是**单文件可执行体**：无安装器、无额外运行时、拷贝即用（详见 [ADR 0003](docs/adr/0003-lightweight-artifact.md)）。
+
+| CLI 输出：纯色背景 | CLI 输出：影棚地面 |
 |---|---|
 | ![纯色背景](docs/images/plank_flooring_04_preview.png) | ![影棚](docs/images/plank_flooring_04_studio.png) |
 
-图形编辑器（拖动滑杆实时预览，松手 0.3 s 出全质量图）：
+图形编辑器（`sbp-gui`，拖动即时预览，松手 0.3 s 出全质量图）：
 
 ![GUI 编辑器](docs/images/gui_editor_studio.png)
 
 ---
 
-## 状态
+## 目录
 
-**M2 / M3 完成（macOS）**：识别、侧车缓存、单图/批量渲染、灯光与背景、EXR（含 DWA）与 TIFF 解码均已可用。
-渲染默认走 **Metal GPU 后端**：512²/16spp **7.8 ms**、512²/64spp **17.9 ms**、1024²/32spp 19.1 ms；
-无 GPU、非 macOS 或 `SBP_DISABLE_GPU=1` 时自动降级 CPU 并记录原因。批量 1000 套实测 96 图/s。
-Windows 仅有 CPU 后端（D3D12 待接线）。
-
-| 里程碑 | 内容 | 状态 |
-|--------|------|------|
-| M0 | 仓库骨架、构建、CI、API 契约 | ✅ 完成 |
-| M1 | 识别内核 + `.pbr.json` 侧车 + `sbp detect` | ✅ 完成 |
-| M2 | 渲染后端：CPU + Metal GPU + 灯光参数 | ✅ 完成（macOS；Windows GPU 待接线） |
-| M2.1 | EXR 读取（内置 tinyexr + 可选 OpenEXR/DWA） | ✅ 完成 |
-| M2.2 | 贴图格式（含 TIFF、EXR 写出） | ✅ 完成（KTX2 未覆盖） |
-| M2.6 | 去掉 EXR 分发依赖（内置 tinyexr + miniz） | ✅ 完成（精简版 683 KB，0 依赖） |
-| M2.7 | GUI 编辑器（Dear ImGui + Metal）：实时调光、套图切换、导出、预设 | ✅ 完成（macOS；独立 `sbp-gui`，约 2.0 MB） |
-| M3 | 批量引擎 + 续跑 + `sbp batch` | ✅ 完成（1000 套 96 图/s，续跑 100% 跳过） |
-| M4 | Python 绑定 + MCP 工具 | ⏳ 待做 |
-| M5 | 基准测试与性能门禁 | ⏳ 待做 |
-| M6 | 打包与 v0.1.0 发布 | ⏳ 待做 |
+1. [三分钟上手](#三分钟上手)
+2. [编译](#编译)
+3. [启动 GUI](#启动-gui)
+4. [CLI 基本用法](#cli-基本用法)
+5. [批量生成](#批量生成)
+6. [支持的格式与命名方言](#支持的格式与命名方言)
+7. [目录结构](#目录结构)
+8. [常见问题](#常见问题)
+9. [开发与测试](#开发与测试)
+10. [文档与许可](#文档与许可)
 
 ---
 
-## 构建
+## 三分钟上手
 
-前置：CMake ≥ 3.25、Ninja、C++23 编译器（AppleClang 15+ / MSVC 19.38+）。
+前提：macOS 13+，已装 Xcode 命令行工具（`xcode-select --install`）。
 
 ```bash
-cmake --preset macos-release          # 或 windows-msvc-release
+# 1. 编译（需要 CMake ≥ 3.25 与 Ninja，详见下一节）
+cmake --preset macos-release
 cmake --build --preset macos-release
-ctest --test-dir out/build/macos-release --output-on-failure
+
+# 2. 确认可执行体
+./out/build/macos-release/bin/sbp version
+./out/build/macos-release/bin/sbp backends        # 期望输出 metal / cpu
+
+# 3. 出一条预览图
+./out/build/macos-release/bin/sbp render examples/plank_flooring_04 \
+    --out renders/plank.png --width 512 --spp 16
+
+# 4. 打开图形编辑器，边拖滑杆边看
+./out/build/macos-release/bin/sbp-gui --library examples/plank_flooring_04
 ```
 
-无 Ninja 时：
+生成的图片与识别结果都在仓库内：`renders/plank.png`、`examples/plank_flooring_04/textures/*.pbr.json`。
+
+---
+
+## 编译
+
+### 环境要求
+
+| 依赖 | 版本 | 说明 |
+|------|------|------|
+| CMake | ≥ 3.25 | 预设文件用到 3.25 的 presets v6 语法 |
+| Ninja | 任意近版 | 预设固定使用 Ninja 生成器 |
+| 编译器 | AppleClang 15+ / MSVC 19.38+ | 需要 C++23 |
+| OpenEXR | 可选 | 只有 DWAA/DWAB 压缩的 EXR 需要；ZIP 系由内置解码器负责 |
+| Python 3 | 可选 | 只用于测试素材生成与批量压测脚本 |
+
+安装 Ninja（任选其一）：
 
 ```bash
-cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release && cmake --build out/verify -j
+brew install ninja                       # Homebrew
+python3 -m pip install --user ninja      # 没有 brew 时；装完把 ~/.local/bin 加进 PATH
 ```
 
-### 产物体积
+### 两种产物
 
-「轻量」按**最终产物**衡量：单文件、无额外运行时、拷贝即用。
+```bash
+# 完整版：CLI + GUI，能找到 OpenEXR 就链接（DWA EXR 可用）
+cmake --preset macos-release
+cmake --build --preset macos-release
+#   产物：out/build/macos-release/bin/sbp       约 1.1 MB
+#         out/build/macos-release/bin/sbp-gui   约 2.0 MB
 
-| 形态 | 命令 | 体积 | 额外依赖 |
-|------|------|------|---------|
-| 精简版 | `cmake --preset macos-lite` | **683 KB**（strip 后） | 0 |
-| 完整版 | `cmake --preset macos-release` | 1.1 MB | OpenEXR 系 5 个 dylib ≈ 6.7 MB（仅 DWA 需要） |
-| 图形编辑器 | `macos-release` 附带 `sbp-gui` | 2.0 MB | 0（Dear ImGui 静态链接，Metal 为系统框架） |
+# 精简版：单文件、零外部依赖，用于分发
+cmake --preset macos-lite
+cmake --build --preset macos-lite
+strip -x out/build/macos-lite/bin/sbp
+#   产物：out/build/macos-lite/bin/sbp     约 683 KB，otool -L 中 0 个 @rpath
+```
 
-Metal 是系统框架、MSL 内嵌在二进制里（≈15 KB），渲染后端本身不产生分发字节。
-内置 tinyexr + miniz 覆盖了常见的 ZIP/ZIPS/PIZ EXR，所以精简版**能读 EXR 且无任何额外依赖**；
-只有 DWAA/DWAB 才需要 OpenEXR。取舍见 [ADR 0003](docs/adr/0003-lightweight-artifact.md)。
+两者差别只在 **DWAA/DWAB 压缩的 EXR**：精简版读不了，遇到时该绑定给出 `texture-unreadable`
+警告并回退（粗糙度取 `arm.G`、法线用置换图做凹凸）；ZIP/ZIPS/PIZ 等常见 EXR 两者都能读。
+
+没有 Ninja 时（不推荐，但可用来验证编译）：
+
+```bash
+cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release -DSBP_WERROR=ON
+cmake --build out/verify -j 8
+```
 
 ### 构建开关
 
 | 选项 | 默认 | 说明 |
 |------|------|------|
-| `SBP_BUILD_CLI` | ON | 生成 `sbp` 可执行体 |
-| `SBP_BUILD_GUI` | macOS ON | 生成 `sbp-gui` 图形编辑器（lite 预设关闭） |
-| `SBP_BUILD_TESTS` | ON | 冒烟测试 + 端到端管线测试 |
-| `SBP_ENABLE_VULKAN` | OFF | Vulkan 后端（ADR 0003 后为可选路径，尚未接线） |
-| `SBP_WITH_EXR` | ON | 找到 OpenEXR 时启用 DWA/DWAB 解码（ZIP 系由内置 tinyexr 负责） |
-| `SBP_ENABLE_METAL` | ON（仅 Apple） | 构建 Metal 计算后端（运行时编译 MSL） |
-| `SBP_BUILD_PYTHON` | OFF | pybind11 模块（M4） |
-| `SBP_BUILD_MCP` | OFF | MCP stdio 服务器（M4） |
-| `SBP_BUILD_BENCH` | OFF | 基准测试目标（M5） |
-| `SBP_WERROR` | OFF | 警告即错误（CI 开启） |
+| `SBP_BUILD_CLI` | ON | 生成 `sbp` |
+| `SBP_BUILD_GUI` | macOS ON | 生成 `sbp-gui`（lite / bench 预设关闭） |
+| `SBP_BUILD_TESTS` | ON | 单元与端到端测试 |
+| `SBP_WITH_EXR` | ON | 找到 OpenEXR 时启用 DWA/DWAB 解码 |
+| `SBP_ENABLE_METAL` | ON（仅 Apple） | Metal 计算后端 |
+| `SBP_ENABLE_VULKAN` | OFF | Vulkan 后端（按 ADR 0003 降为可选，尚未接线） |
+| `SBP_WERROR` | OFF | 警告即错误（预设已开启） |
+| `SBP_BUILD_PYTHON` / `SBP_BUILD_MCP` | OFF | M4 的 Python 绑定与 MCP 服务器，骨架未落地前预设不启用 |
 
-预设：`macos-release`（完整）、`macos-lite`（精简：MinSizeRel + strip，无 OpenEXR/测试/绑定）、
-`windows-msvc-release`、`windows-msvc-lite`、`bench`。M4 之前预设不启用 `SBP_BUILD_PYTHON/MCP`。
+预设有：`macos-release`、`macos-debug`、`macos-lite`、`windows-msvc-release`、`windows-msvc-debug`、
+`windows-msvc-lite`、`bench`。
+
+> Windows 目前只有 CPU 后端（D3D12 未接线），构建可用但不提供 `sbp-gui`。
 
 ---
 
-## 快速开始
+## 启动 GUI
 
 ```bash
-# 1. 识别（首次运行写出侧车，约 20 ms；再次运行命中缓存，约 0.7 ms）
-sbp detect examples/plank_flooring_04
-
-# 2. 默认：纯色背景 + 无地面（材质目录/缩略图风格）
-sbp render examples/plank_flooring_04 --out renders/plank.png --width 512 --spp 16
-
-# 2b. 透明背景 PNG（alpha 通道，自动关闭地面）
-sbp render examples/plank_flooring_04 --out renders/plank_alpha.png --bg transparent
-
-# 2c. 指定背景色（按 sRGB 十六进制精确输出，不受曝光/色调映射影响）
-sbp render examples/plank_flooring_04 --out renders/plank_white.png --bg-color F2F2F2
-
-# 2d. 影棚风格：渐变背景 + 地面接触阴影
-sbp render examples/plank_flooring_04 --out renders/plank_studio.png --bg gradient --floor
-
-# 2e. HDR / 等距柱状环境贴图（仓库自带一张 CC0 影棚图）
-sbp render examples/plank_flooring_04 --out renders/plank_hdr.png \
-    --envmap assets/envmaps/studio_equirect.png --env-rotation 30 --spp 16
-
-# 2f. 细粒度灯光：主光色/尺寸、补光色、轮廓强度、平坦环境
-sbp render examples/plank_flooring_04 --out renders/plank_lit.png \
-    --key-color FFF1D6 --key-size 12 --fill-color 9FB8FF --rim-intensity 1.8 --ambient 0.05
-
-# 2g. 显式指定后端（CPU 可作为像素级参考）
-sbp render examples/plank_flooring_04 --out renders/plank_cpu.png --backend cpu
-
-# 3. 调整灯光：主光方位/仰角/强度、补光、环境旋转、曝光
-sbp render examples/plank_flooring_04 --out renders/key2.png \
-    --key-azimuth 120 --key-elevation 15 --key-intensity 3.0 \
-    --fill-intensity 0.15 --env-rotation 30 --exposure 0.3
-
-# 4. 批量
-sbp batch examples --out renders/batch --width 512 --workers 4 --json
-
-# 4b. 图形编辑器：拖动滑杆实时预览，可保存/应用预设、导出 PNG/EXR
-sbp-gui --library examples/plank_flooring_04
-#    离屏截图（布局回归，不弹窗）：sbp-gui --capture /tmp/ui.png --frames 150
-
-# 5. 直接渲染已识别的配置（跳过重新识别）
-sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json --out renders/cfg.png
+./out/build/macos-release/bin/sbp-gui                       # 默认打开示例套图
+./out/build/macos-release/bin/sbp-gui --library /path/libs  # 指定素材库根目录
+./out/build/macos-release/bin/sbp-gui --backend cpu         # 强制 CPU 后端
+./out/build/macos-release/bin/sbp-gui --settings preset.json  # 启动即载入参数
 ```
 
-完整参数见 [docs/USAGE.md](docs/USAGE.md)，可复现示例见 [examples/README.md](examples/README.md) 与 `examples/run_plank_flooring.sh`。
+> 目前还没有打包成 `.app`（M6 计划），所以从终端启动；窗口、菜单、取色器、保存面板都是原生 AppKit。
+
+界面分三块：左侧参数区、右侧预览、底部状态行。
+
+| 操作 | 效果 |
+|------|------|
+| 拖动滑杆 / 改颜色 | 60 ms 后开始出 **640px / 4spp 草稿**，拖动过程中持续刷新 |
+| 停止操作约 0.3 s | 用当前宽高与 spp 自动出**全质量**图 |
+| 切换套图 / 环境贴图 | 重新解码贴图后出图 |
+| 状态行 | 后端、图像尺寸、实际采样数、单帧耗时；降级时显示原因 |
+
+| 面板 | 内容 |
+|------|------|
+| 材质套图 | 目录输入、扫描、浏览、套图下拉、绑定明细（角色 / 文件 / 打包通道） |
+| 灯光 | 主光方位、仰角、强度、尺寸、颜色；补光强度与颜色；轮廓光；平坦环境；影棚地面 |
+| 环境 | 等距柱状 HDR/EXR 贴图、强度、绕 Y 旋转（留空 = 解析式影棚） |
+| 背景与相机 | 透明/渐变/纯色、背景色、曝光、色调映射、相机方位/俯仰/距离/视野 |
+| 材质响应 | UV 平铺、法线强度、置换强度 |
+| 输出与后端 | 宽、高、采样、Metal/CPU、导出 PNG / EXR |
+| 预设 | 保存 / 应用 / 删除 / 恢复默认，存于 `~/Library/Application Support/ShaderBallPreview/presets/` |
+
+预设文件就是 `RenderSettings` 的 JSON，可手工编辑，也可被 CLI 复用：
+
+```json
+{ "settings_version": 1, "width": 768, "spp": 16, "tonemap": "agx", "exposure": 0.8,
+  "background": "gradient",
+  "lighting": { "key_azimuth_deg": -120, "key_elevation_deg": 52, "key_intensity": 2.6,
+                "ground_plane": true } }
+```
+
+**离屏截图**（布局回归用，不弹窗、不需要屏幕录制权限）：
+
+```bash
+sbp-gui --capture /tmp/ui.png --frames 150
+```
 
 ---
 
-## 支持的命名方言
+## CLI 基本用法
 
-| profile | 典型形态 | 打包图 |
-|---------|---------|--------|
+```bash
+sbp detect <dir>        # 只识别，写 .pbr.json 侧车
+sbp render <dir|json>   # 渲染单张
+sbp batch <dir>         # 扫描 + 批量
+sbp backends            # 列出可用后端
+sbp version             # 版本与构建信息
+```
+
+`sbp --help` 有完整参数表。最常用的几组：
+
+```bash
+# 目录/缩略图风格：纯色背景、无地面
+sbp render examples/plank_flooring_04 --out renders/a.png --width 512 --spp 16
+
+# 透明背景（alpha，自动关地面），可直接叠到任意底图
+sbp render examples/plank_flooring_04 --out renders/b.png --bg transparent
+
+# 影棚风格：渐变背景 + 地面接触阴影
+sbp render examples/plank_flooring_04 --out renders/c.png --bg gradient --floor
+
+# 指定背景色（按 sRGB 十六进制精确输出，不受曝光影响）
+sbp render examples/plank_flooring_04 --out renders/d.png --bg-color F2F2F2
+
+# 用等距柱状 HDR 环境（仓库自带一张 CC0 影棚图）
+sbp render examples/plank_flooring_04 --out renders/e.png \
+    --envmap assets/envmaps/studio_equirect.png --env-rotation 30
+
+# 细调灯光
+sbp render examples/plank_flooring_04 --out renders/f.png \
+    --key-azimuth 120 --key-elevation 15 --key-intensity 3.0 --key-size 8 \
+    --fill-intensity 0.15 --rim-intensity 1.8 --ambient 0.05 --exposure 0.3
+
+# 机器可读输出（含后端、耗时、降级原因）
+sbp render examples/plank_flooring_04 --out renders/g.png --json
+
+# 直接用已识别的配置渲染，跳过一次识别
+sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json --out renders/h.png
+```
+
+几个容易误解的点：
+
+- **`--spp` 是目标值，实际按网格量化**：1/4/9/16/25/36/49/64，`--json` 里的 `stats.samples` 是真实值（`--spp 8` 实际 9 次）。
+- **`cpu_ms + gpu_ms` 是墙钟总量**（含解码与上传），要看 GPU 计算时间请读 `stats.gpu_ms`。
+- **地面默认关闭**：纯色/透明才是默认产物风格；`--floor` 显式开启（成本约 3 倍）。
+- **侧车缓存**：首次识别会写 `<set>.pbr.json` 并记录贴图指纹；贴图变了自动重识别（约 0.7 ms → 20 ms 的差别）。加 `--no-cache` 可读而不写，`--refresh` 强制重识别。
+
+---
+
+## 批量生成
+
+```bash
+sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
+```
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
+| `--workers` | `min(hw, 4)` | 每 worker 独立后端实例 |
+| `--max-in-flight` | 2 | 同时准备中的材质数（显存/内存保护）；`0` = 跟随 workers |
+| `--no-skip` | 关 | 即使目标文件存在也重渲染 |
+| `--stop-on-error` | 关 | 首个失败后停止调度，未开始的任务记为 `Cancelled` |
+
+- 单套失败不影响其余；每次都保证"一套一条结果"，`--json` 里有逐项明细。
+- 续跑：目标文件存在且**形态完整**（PNG 会校验签名）才跳过；写盘是"临时文件 + rename"，崩溃不会留下半张图。
+- 实测（Apple M4）：1000 套 512²/16spp、4 worker，**10.4 s（96 图/s）**，峰值 RSS 43 MB；第二次运行 1000/1000 全跳过。
+- 自己压测：`python3 tools/bench_batch.py --sets 1000 --keep`。
+
+---
+
+## 支持的格式与命名方言
+
+| 读取 | 写出 |
+|------|------|
+| PNG（8/16-bit）、JPEG、BMP、TGA、PSD、GIF、HDR、TIFF、EXR | PNG、JPG、BMP、EXR |
+
+- **EXR**：内置 tinyexr 覆盖 NONE/RLE/ZIP/ZIPS/PIZ/PXR24；DWAA/DWAB 需 OpenEXR（`brew install openexr`，重新配置即可）。
+- **TIFF**：条带/瓦片、NONE/LZW/Deflate/PackBits、8/16-bit、float32、Predictor 2、灰度/RGB/调色板。
+- 不支持：KTX2、CMYK/YCbCr 的 TIFF、JPEG-in-TIFF（会返回明确错误，不会错解码）。
+
+命名方言是数据而非代码，改 `profiles/*.json` 即生效：
+
+| profile | 文件名形态 | 打包图 |
+|---------|-----------|--------|
+| `polyhaven` | `rock_boulder_02_diff_4k.jpg` | `arm`（R=AO, G=Rough, B=Metal） |
 | `gsg` | `Concrete_Wall_BaseColor.png` | 无 |
-| `polyhaven` | `rock_boulder_02_diff_4k.jpg` | `arm`（R=AO,G=Rough,B=Metal） |
 | `fab` | `T_Rock_Moss_BC_4K.png` | `orm` / `rma` |
 | `polygon` | `brick_wall_02-basecolor-2K.jpg` | 无 |
-| `generic` | 任意布局，仅尾 token 匹配 | 无 |
+| `generic` | 任意布局，仅尾部 token 匹配 | 无 |
 
-方言是数据而非代码：修改 `profiles/*.json` 即生效，无需重新编译。
+分辨率 token（`1k/2k/4k/…`、`1024…8192`）必须出现在文件名尾部，否则可能被识别成两套。
 
 ---
 
-## 目录
+## 目录结构
 
 ```
-include/sbp/     公共头文件（唯一对外契约）
-src/             实现：core / pbr / render / batch / mcp / cli
-profiles/        命名方言规则（JSON）
-third_party/     stb_image、stb_image_write、nlohmann/json（单头文件，无运行时依赖）
-examples/        真实素材示例（Poly Haven, CC0）与可复现脚本
-tests/           冒烟测试 + 端到端管线测试
-bench/           微基准、端到端脚本、性能基线
-docs/            开发计划、使用手册、识别规范、基准方案、ADR
+include/sbp/       公共头文件（唯一对外契约：api.hpp、material、backend、settings_io…）
+src/
+  cli/             命令行入口
+  gui/             图形编辑器（Dear ImGui + Metal，独立目标 sbp-gui）
+  core/            Result/日志/版本
+  pbr/             识别、方言规则编译、侧车读写
+  render/          CPU 与 Metal 后端、环境贴图、EXR/TIFF 解码、设置 JSON
+  batch/           批量引擎
+profiles/          命名方言规则（JSON，数据驱动）
+shaders/metal/     MSL 内核（构建期嵌入，运行时编译）
+third_party/       stb、nlohmann/json、tinyexr、miniz、Dear ImGui（均无运行时依赖）
+assets/envmaps/    内置影棚环境贴图（CC0）
+examples/          真实素材示例（Poly Haven, CC0）与可复现脚本
+tests/             单元/端到端测试、TIFF/EXR 测试素材、golden 图
+bench/             批量压测脚本与性能基线 JSON
+docs/              开发计划、使用手册、识别规范、ADR、M2/M3 汇报
+tools/             测试素材生成、批量压测、OpenEXR 构建脚本
 ```
 
 ---
 
-## 图片格式
+## 常见问题
 
-| 格式 | 支持 | 说明 |
-|------|------|------|
-| PNG | ✅ | 8/16-bit，含 16-bit 位移图 |
-| JPEG | ✅ | 8-bit |
-| EXR | ✅* | 任意压缩（ZIP/PIZ/**DWAA/DWAB**）、扫描线或 tiled、RGB(A) 或 Y 通道；需 OpenEXR |
-| HDR | ✅ | Radiance RGBE，按线性浮点读取 |
-| BMP / TGA / PSD / GIF | ✅ | 经 stb_image |
-| TIFF | ❌ | 内置解码器不覆盖，建议转 PNG/EXR |
+**Q：`cmake --preset` 报找不到 Ninja / `CMAKE_MAKE_PROGRAM`？**
+装 Ninja 并确保在 `PATH` 里：`brew install ninja` 或 `python3 -m pip install --user ninja`（后者装到 `~/.local/bin`）。
+不想装就用文末"没有 Ninja 时"的手工命令。
 
-\* 通过 `-DSBP_WITH_EXR=ON`（默认）并在系统安装 OpenEXR 后启用：
-`brew install openexr`、`vcpkg install openexr:x64-windows`、`apt install libopenexr-dev`。
-无网络/无包管理器时可用 `tools/build_openexr.sh` 构建到 `out/deps/openexr`（仓库外，已被忽略）。
+**Q：GUI 启动后没有窗口 / 立刻退出？**
+从终端直接运行以看到 stderr。常见原因：机器不支持 Metal（`MTLCreateSystemDefaultDevice` 返回空），
+或远程/无窗口会话。`sbp-gui --capture /tmp/ui.png` 可验证渲染管线是否可用（不需要可见窗口）。
 
-## 已知限制
+**Q：界面中文变成问号或方块？**
+中文字形在运行时从系统字体（PingFang / 冬青黑 / 华文黑）加载，系统缺中文字体时会自动回退英文标签。
+若想确认字体是否加载成功，看启动时是否有异常输出。
 
-1. **Vulkan 后端未接线**：macOS 已由 Metal 覆盖（默认路径）；Windows 目前只有 CPU 后端，Vulkan 计划见 ADR 0001。显式 `--backend vulkan` 会返回 `GpuUnavailable`。
-2. **地面默认关闭**：纯色/透明背景才是产出默认值；`--floor` 显式开启影棚地面与接触阴影（成本约 3 倍，见 `docs/USAGE.md` 性能表）。
-2. **预览而非最终质量**：解析式单次散射着色（GGX 直射 + 程序化影棚 IBL），不是路径追踪；用于快速看材质，不用于出大图。
-3. **法线与置换叠加**：法线图提供细部纹理方向，置换图提供大尺度沟槽；两者同时生效（`--normal-strength` / `--height-strength` 可分别关闭）。
+**Q：EXR 贴图报 `texture-unreadable`？**
+先看错误文本：DWAA/DWAB 需要 OpenEXR（`brew install openexr` 后重新 `cmake --preset`）；
+TIFF 报错会说明具体不支持项（CMYK、分平面等），转成 PNG/EXR 即可。
+
+**Q：球体表面"糊"、看不出法线细节？**
+检查是否有 `texture-unreadable` 导致法线退化为置换凹凸；确认后可加大 `--normal-strength 2.0`。
+若素材本身起伏很小（如平板木材 ±0.07），属于素材特征。
+
+**Q：渲染很慢？**
+macOS 默认走 Metal（512²/16spp 约 8 ms）。若 `--json` 显示 `backend=cpu`，检查是否设置了
+`SBP_DISABLE_GPU`、或看 `fallback_reason`。批量慢先看 `--max-in-flight`（默认 2 会限制并发，
+Apple Silicon 上可设 `4` 或 `0`）与贴图分辨率。
+
+**Q：批量跑到一半中断了，会重头再来吗？**
+不会。已完成且完整的输出会被跳过，续跑只补缺失项；损坏/截断的旧文件会被识别并重渲。
+
+**Q：为什么第一次运行目录里多了一堆 `.pbr.json`？**
+那是识别结果的侧车缓存，渲染时优先使用它。手工改过角色后建议删除 `fingerprints` 或加 `--refresh` 重新识别。
 
 ---
 
-## 文档
+## 开发与测试
 
-- [开发计划](docs/DEVELOPMENT_PLAN.md) — 范围、模块划分、里程碑、验收标准、性能预算
-- [使用手册](docs/USAGE.md) — 命令、灯光参数、配置与批量的完整参考
-- [PBR 命名与识别算法](docs/PBR_RECOGNITION.md) — 角色映射、别名表、置信度、语料指标
-- [性能基准方案](docs/BENCHMARK_PLAN.md) — 场景矩阵、度量方法、门禁与对照实验
-- [ADR 0001：渲染后端](docs/adr/0001-render-backend.md)
-- [ADR 0002：Metal 后端](docs/adr/0002-metal-backend.md)
-- [ADR 0003：轻量产物的技术栈取舍](docs/adr/0003-lightweight-artifact.md)
+```bash
+# 全量测试（当前 5 项：smoke / 管线 / 贴图格式 / 批量 / 设置 JSON）
+ctest --test-dir out/build/macos-release --output-on-failure
+
+# 指定单项
+./out/build/macos-release/tests/sbp_texture_tests      # TIFF/EXR 解码
+./out/build/macos-release/tests/sbp_batch_tests        # 批量契约
+./out/build/macos-release/tests/sbp_settings_tests     # 预设 JSON
+
+# GUI 布局回归（离屏渲染 UI 并保存 PNG）
+sbp-gui --capture /tmp/ui.png --frames 150
+
+# 重新生成 TIFF/EXR 测试素材（macOS 上的 sips 会额外产出 libtiff 交叉验证样本）
+python3 tools/make_test_textures.py --out tests/data/tiff
+```
+
+代码约束（详见 `docs/DEVELOPMENT_PLAN.md`）：
+
+- 模块依赖只允许向下：`cli/gui → api.hpp → batch/render → pbr → core`；
+- `pbr.*` 不依赖 `render.*`；`render.*` 不依赖 `batch`；
+- 公共契约只在 `include/sbp/`，GUI 与 MCP 都必须走 `api.hpp`，禁止平行实现；
+- 所有错误携带 `ErrorCode` 与 `context`，跨模块不抛异常。
+
+性能参考（Apple M4，`stats.gpu_ms` 中位数）：512²/16spp 7.8 ms、512²/64spp 17.9 ms、1024²/32spp 19.1 ms；
+CPU 256²/32spp 约 28 ms；批量 1000 套 96 图/s。
 
 ---
 
-## 许可
+## 文档与许可
 
-MIT（待补 `LICENSE` 文件）。`examples/plank_flooring_04` 素材来自 Poly Haven，CC0。
+- [使用手册](docs/USAGE.md) — 全部命令、灯光参数、GUI、格式与排错的完整参考
+- [开发计划](docs/DEVELOPMENT_PLAN.md) — 范围、模块、里程碑、验收标准与预算
+- [M2/M3 完成汇报](docs/M2_M3_REPORT.md) — 实测数据、验收对照与已知风险
+- [PBR 命名与识别算法](docs/PBR_RECOGNITION.md)
+- [性能基准方案](docs/BENCHMARK_PLAN.md)
+- ADR：[0001 渲染后端](docs/adr/0001-render-backend.md)、[0002 Metal 后端](docs/adr/0002-metal-backend.md)、[0003 轻量产物取舍](docs/adr/0003-lightweight-artifact.md)
+
+许可：MIT（仓库根 `LICENSE` 文件待补）。第三方库遵循各自许可（stb 公共领域、nlohmann/json MIT、tinyexr BSD-3、miniz MIT、Dear ImGui MIT）。
+示例素材 `examples/plank_flooring_04` 来自 Poly Haven，CC0。
