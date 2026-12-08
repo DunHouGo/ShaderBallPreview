@@ -400,11 +400,18 @@ sbp-gui --capture /tmp/ui.png --frames 150 --preset "Studio soft"
 `--frames` 控制等待帧数（让首帧与全质量帧都就绪），`--capture-size 1440x1500` 可换画布尺寸
 （看完整长面板时用）。CI 暂未接入（依赖 Metal 设备）。
 
-开发用的两个诊断开关：
+开发用的诊断开关：
 
 ```bash
 sbp-gui --capture /tmp/ui.png --frames 140 --drag-test 90 --trace
+sbp-gui --exit-after 3            # 3 秒后关窗，回归「退出时崩溃」
+SBP_BACKTRACE=1 sbp-gui           # 段错误时把栈打到 stderr（无 crash reporter 时用）
 ```
+
+> 退出路径有个坑值得记一笔：帧提交到 GPU 后，`ImGui_ImplMetal` 的完成回调是在主队列上跑的，
+> 它还会去碰后端的 buffer pool。所以 `shutdown_gui()` **不销毁** ImGui/Metal 上下文——一销毁就可能在
+> `ImGui_ImplMetal_RenderDrawData` 的回调里段错误（关窗偶发 139）。反正紧接着就 `terminate`，
+> 让系统回收即可；`--exit-after` 就是这条路径的回归开关。
 
 `--drag-test N` 每帧把主光方位推进 3°，模拟连续拖动；`--trace` 为每个出图打印
 `queue / render / latency`（提交→可用）。Apple M4 实测：连续拖动时 latency

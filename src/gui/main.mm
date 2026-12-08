@@ -17,7 +17,9 @@
 #import <Metal/Metal.h>
 #import <MetalKit/MetalKit.h>
 
+#include <execinfo.h>
 #include <mach-o/dyld.h>
+#include <csignal>
 
 #include <algorithm>
 #include <cctype>
@@ -56,10 +58,31 @@ bool g_cjk = false;   // true when a CJK-capable font was loaded
 
 // --capture <png>: renders the UI offscreen and exits. Used to verify layout and
 // text rendering in environments where taking a screen shot is not permitted.
+// Set as soon as AppKit starts closing the window. The display link keeps calling
+// drawInMTKView afterwards, and drawing after ImGui::DestroyContext() is a null
+// dereference - the crash on quit that this flag exists to prevent.
+bool g_tearing_down = false;
+
+/// SBP_BACKTRACE=1 turns a segfault into a stack trace on stderr; without a
+/// crash reporter (unsigned dev builds) this is the only way to see where it died.
+void install_crash_handler() {
+    if (std::getenv("SBP_BACKTRACE") == nullptr) return;
+    static const int signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGILL};
+    for (int sig : signals) std::signal(sig, [](int code) {
+        void* frames[64];
+        const int count = backtrace(frames, 64);
+        std::fprintf(stderr, "\n[sbp-gui] fatal signal %d, slide=%p\n", code,
+                     reinterpret_cast<void*>(_dyld_get_image_vmaddr_slide(0)));
+        backtrace_symbols_fd(frames, count, 2);
+        std::signal(code, SIG_DFL);
+        std::raise(code);
+    });
+}
 std::string g_capture_path;
 int g_capture_frames = 0;
 int g_capture_width = 1440;    // --capture-size WxH
 int g_capture_height = 900;
+double g_exit_after_seconds = 0.0;  // --exit-after: close the window, for teardown tests
 bool g_trace = false;
 int g_drag_test_frames = 0;
 std::string g_initial_library;
@@ -849,8 +872,15 @@ void draw_environment_section(AppState& state) {
         panel.canChooseFiles = YES;
         panel.canChooseDirectories = NO;
         panel.allowsMultipleSelection = NO;
-        if ([panel runModal] == NSModalResponseOK && panel.URL != nil) {
-            light.envmap_path = to_std(panel.URL.path);
+        // A stray AppKit exception here used to abort the whole app; a failed
+        // picker should only cost the user one click.
+        @try {
+            if ([panel runModal] == NSModalResponseOK && panel.URL != nil) {
+                light.envmap_path = to_std(panel.URL.path);
+            }
+        } @catch (NSException* exception) {
+            std::fprintf(stderr, "[sbp-gui] open panel: %s\n",
+                         exception.reason != nil ? exception.reason.UTF8String : "unknown");
         }
     }
     ImGui::SliderFloat(L("环境强度", "Env intensity"), &light.env_intensity, 0.0f, 4.0f, "%.2f");
@@ -1602,12 +1632,15 @@ void shutdown_app(AppState& state) {
 /// The window delegate and the capture path can both reach shutdown (capture
 /// calls terminate, which closes the window and fires windowWillClose), so the
 /// teardown must be idempotent.
+///
+/// The ImGui and Metal contexts are deliberately *not* destroyed here. Frames
+/// already on the GPU keep a completion handler that touches the backend's
+/// buffer pool, and it is delivered to the main queue after this returns -
+/// freeing the pool first is a segfault on quit (SIGSEGV in
+/// ImGui_ImplMetal_RenderDrawData's handler). Every caller terminates the
+/// process immediately afterwards, so the OS reclaims the contexts for us.
 void shutdown_gui(AppState& state) {
-    if (ImGui::GetCurrentContext() != nullptr) {
-        ImGui_ImplMetal_Shutdown();
-        ImGui_ImplOSX_Shutdown();
-        ImGui::DestroyContext();
-    }
+    g_tearing_down = true;
     shutdown_app(state);
 }
 
@@ -1660,7 +1693,8 @@ void shutdown_gui(AppState& state) {
     view.enableSetNeedsDisplay = NO;
     view.preferredFramesPerSecond = 120;   // clamped to the display refresh rate
     view.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
-    view.clearColor = MTLClearColorMake(0.07, 0.075, 0.09, 1.0);
+    const ImVec4 window = ui::palette().window_bg;
+    view.clearColor = MTLClearColorMake(window.x, window.y, window.z, 1.0);
     self.view = view;
 }
 
@@ -1670,6 +1704,16 @@ void shutdown_gui(AppState& state) {
     [NSApp activateIgnoringOtherApps:YES];
     self.view.window.title = @"ShaderBallPreview — Lighting Editor";
     self.view.window.minSize = NSMakeSize(960, 600);
+
+    if (g_exit_after_seconds > 0.0 && g_capture_path.empty()) {
+        // Teardown regression: close the window while the display link is still
+        // running, which is exactly what clicking the red button does.
+        [NSTimer scheduledTimerWithTimeInterval:g_exit_after_seconds
+                                         target:self
+                                       selector:@selector(closeWindowForTest:)
+                                       userInfo:nil
+                                        repeats:NO];
+    }
 
     if (!g_capture_path.empty()) {
         // Capture mode drives frames from a timer instead of the display link, so
@@ -1686,7 +1730,12 @@ void shutdown_gui(AppState& state) {
     }
 }
 
+- (void)closeWindowForTest:(NSTimer*)timer {
+    [self.view.window close];
+}
+
 - (void)captureStep:(NSTimer*)timer {
+    if (g_tearing_down) return;
     MTKView* view = (MTKView*)self.view;
     AppState& state = app();
 
@@ -1767,12 +1816,16 @@ void shutdown_gui(AppState& state) {
 }
 
 - (void)drawInMTKView:(MTKView*)view {
+    if (g_tearing_down || ImGui::GetCurrentContext() == nullptr) return;
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize.x = view.bounds.size.width;
     io.DisplaySize.y = view.bounds.size.height;
     const CGFloat scale = view.window.screen.backingScaleFactor
                               ?: NSScreen.mainScreen.backingScaleFactor;
     io.DisplayFramebufferScale = ImVec2(static_cast<float>(scale), static_cast<float>(scale));
+
+    const ImVec4 window = ui::palette().window_bg;
+    view.clearColor = MTLClearColorMake(window.x, window.y, window.z, 1.0);
 
     id<MTLCommandBuffer> buffer = [_queue commandBuffer];
     MTLRenderPassDescriptor* pass = view.currentRenderPassDescriptor;
@@ -1805,6 +1858,12 @@ void shutdown_gui(AppState& state) {
 }
 
 - (void)windowWillClose:(NSNotification*)notification {
+    // Detach first: the display link fires on the main run loop, and a frame
+    // rendered after DestroyContext() dereferences a null context.
+    MTKView* view = (MTKView*)self.view;
+    view.delegate = nil;
+    view.paused = YES;
+    view.enableSetNeedsDisplay = NO;
     shutdown_gui(app());
 }
 
@@ -1814,6 +1873,11 @@ void shutdown_gui(AppState& state) {
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender {
     return YES;
+}
+
+- (void)applicationWillTerminate:(NSNotification*)notification {
+    // Cmd+Q and the File menu quit without closing the window first.
+    shutdown_gui(app());
 }
 
 - (instancetype)init {
@@ -1863,6 +1927,8 @@ int main(int argc, const char* argv[]) {
             g_initial_settings = argv[++i];
         } else if (arg == "--preset" && i + 1 < argc) {
             g_initial_preset = argv[++i];
+        } else if (arg == "--exit-after" && i + 1 < argc) {
+            g_exit_after_seconds = std::atof(argv[++i]);
         } else if (arg == "--drag-test" && i + 1 < argc) {
             g_drag_test_frames = std::atoi(argv[++i]);
         } else if (arg == "--trace") {
@@ -1879,6 +1945,7 @@ int main(int argc, const char* argv[]) {
             return 0;
         }
     }
+    install_crash_handler();
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
