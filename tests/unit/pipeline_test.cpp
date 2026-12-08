@@ -458,10 +458,17 @@ int main() {
 #endif
     }
 
+    int exit_code = 0;
     if (g_failures == 0) {
         std::printf("\nall pipeline checks passed\n");
-        return 0;
+    } else {
+        std::fprintf(stderr, "\n%d check(s) failed\n", g_failures);
+        exit_code = 1;
     }
-    std::fprintf(stderr, "\n%d check(s) failed\n", g_failures);
-    return 1;
+
+    // The scratch root can be the repo's working directory when no writable
+    // temp dir exists; do not leave stub textures behind in either case.
+    fs::remove_all(tmp, ec);
+
+    return exit_code;
 }
