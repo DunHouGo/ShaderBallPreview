@@ -1607,17 +1607,16 @@ void init_app(AppState& state) {
             std::fprintf(stderr, "[sbp-gui] preset: %s\n", resolved.error().message.c_str());
         }
     }
-    // An environment map nobody asked for: presets that do not pin one open on
-    // the bundled studio HDRI instead of the analytic rig. The combo below still
-    // offers the rig explicitly, and a saved preset keeps whatever it stored.
-    if (state.settings.lighting.envmap_path.empty()) {
+    // An environment map nobody asked for: plain startup opens on the bundled
+    // studio HDRI instead of the analytic rig. A preset that was applied skips
+    // this injection - one that does not pin a map is authored around its own
+    // analytic rig (polyhaven-preview, studio-soft), and re-injecting the HDRI
+    // would override exactly the lighting the preset is meant to show. Presets
+    // saved from the UI keep the envmap path they were saved with.
+    if (state.settings.lighting.envmap_path.empty() && state.preset_loaded_path.empty()) {
         const std::string envmap = resolve_default_envmap();
         if (!envmap.empty()) {
             state.settings.lighting.envmap_path = envmap;
-            // The preset did not pin a map, so the default becomes part of the
-            // baseline it loaded; otherwise the panel would open claiming the
-            // sliders no longer match the preset.
-            if (!state.preset_loaded_path.empty()) state.preset_snapshot = state.settings;
             std::fprintf(stderr, "[sbp-gui] envmap: %s\n", envmap.c_str());
         }
     }
