@@ -20,6 +20,7 @@
 #include <mach-o/dyld.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -315,6 +316,9 @@ struct AppState {
     Clock::time_point last_change = Clock::now();
     Clock::time_point last_submit = Clock::now();
     std::uint64_t latest_id = 0;
+
+    std::string envmap_directory;                // assets/envmaps beside the build or app
+    std::vector<std::string> envmap_files;       // absolute paths, listed in the combo
 
     std::string presets_directory;              // user scope, where Save writes
     std::vector<sbp::PresetInfo> preset_entries; // bundled + user + material folder
@@ -813,10 +817,33 @@ void draw_lighting_section(AppState& state) {
 
 void draw_environment_section(AppState& state) {
     sbp::LightingSettings& light = state.settings.lighting;
-    if (!section_header(L("环境", "Environment"))) return;
-    ImGui::TextDisabled("%s", light.envmap_path.empty()
-                                  ? L("解析式影棚（无贴图）", "Analytic studio rig (no map)")
-                                  : light.envmap_path.c_str());
+    if (!section_header(L("环境", "Environment"), true)) return;
+
+    // Every map in assets/envmaps is one click away; the rig stays the explicit
+    // "no map" entry, so the field can never be in an ambiguous empty state.
+    const std::string current =
+        light.envmap_path.empty() ? std::string()
+                                  : fs::path(light.envmap_path).filename().string();
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo(L("##envmap", ""),
+                          current.empty() ? L("解析式影棚（无贴图）", "Analytic studio rig")
+                                          : current.c_str())) {
+        if (ImGui::Selectable(L("解析式影棚（无贴图）", "Analytic studio rig"),
+                              light.envmap_path.empty())) {
+            light.envmap_path.clear();
+        }
+        for (const std::string& file : state.envmap_files) {
+            const std::string name = fs::path(file).filename().string();
+            if (ImGui::Selectable(name.c_str(), same_file(file, light.envmap_path))) {
+                light.envmap_path = file;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", file.c_str());
+        }
+        if (state.envmap_files.empty()) {
+            ImGui::TextDisabled("%s", L("没有找到环境贴图", "No HDRI in the assets folder"));
+        }
+        ImGui::EndCombo();
+    }
     if (ImGui::Button(L("选择 HDR/EXR…", "Choose HDR/EXR…"))) {
         NSOpenPanel* panel = [NSOpenPanel openPanel];
         panel.canChooseFiles = YES;
@@ -826,8 +853,6 @@ void draw_environment_section(AppState& state) {
             light.envmap_path = to_std(panel.URL.path);
         }
     }
-    ImGui::SameLine();
-    if (ImGui::Button(L("清除", "Clear"))) light.envmap_path.clear();
     ImGui::SliderFloat(L("环境强度", "Env intensity"), &light.env_intensity, 0.0f, 4.0f, "%.2f");
     ImGui::SliderFloat(L("环境旋转", "Env rotation"), &light.env_rotation_deg, -180.0f, 180.0f,
                        "%.1f°");
@@ -1458,6 +1483,55 @@ std::string resolve_default_library() {
     return {};
 }
 
+/// Directory that may hold environment maps. Same lookup order as the sample
+/// material set: run from the repo, or beside a packaged executable.
+std::string envmap_directory() {
+    std::error_code ec;
+    const fs::path exe = executable_directory();
+    const std::vector<fs::path> candidates = {
+        fs::current_path(ec) / "assets" / "envmaps",
+        exe / "envmaps",
+        exe / ".." / "assets" / "envmaps",
+        exe / ".." / ".." / "assets" / "envmaps",
+    };
+    for (const auto& dir : candidates) {
+        if (fs::is_directory(dir, ec)) return dir.string();
+    }
+    return {};
+}
+
+/// The look the editor opens with: a real studio HDRI beats the analytic rig for
+/// judging wood/stone, and it is a file we ship, so a fresh checkout looks the
+/// same on every machine.
+const char* kDefaultEnvmapName = "brown_photostudio_06_1k.hdr";
+
+std::string resolve_default_envmap() {
+    const std::string dir = envmap_directory();
+    if (dir.empty()) return {};
+    std::error_code ec;
+    const fs::path candidate = fs::path(dir) / kDefaultEnvmapName;
+    if (!fs::is_regular_file(candidate, ec)) return {};
+    const fs::path canonical = fs::weakly_canonical(candidate, ec);
+    return (ec ? candidate : canonical).string();
+}
+
+void collect_envmaps(AppState& state) {
+    state.envmap_directory = envmap_directory();
+    state.envmap_files.clear();
+    if (state.envmap_directory.empty()) return;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(state.envmap_directory, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string ext = entry.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".hdr" || ext == ".exr" || ext == ".png") {
+            state.envmap_files.push_back(entry.path().string());
+        }
+    }
+    std::sort(state.envmap_files.begin(), state.envmap_files.end());
+}
+
 void init_app(AppState& state) {
     state.settings.width = 768;
     state.settings.height = 768;
@@ -1503,6 +1577,21 @@ void init_app(AppState& state) {
             std::fprintf(stderr, "[sbp-gui] preset: %s\n", resolved.error().message.c_str());
         }
     }
+    // An environment map nobody asked for: presets that do not pin one open on
+    // the bundled studio HDRI instead of the analytic rig. The combo below still
+    // offers the rig explicitly, and a saved preset keeps whatever it stored.
+    if (state.settings.lighting.envmap_path.empty()) {
+        const std::string envmap = resolve_default_envmap();
+        if (!envmap.empty()) {
+            state.settings.lighting.envmap_path = envmap;
+            // The preset did not pin a map, so the default becomes part of the
+            // baseline it loaded; otherwise the panel would open claiming the
+            // sliders no longer match the preset.
+            if (!state.preset_loaded_path.empty()) state.preset_snapshot = state.settings;
+            std::fprintf(stderr, "[sbp-gui] envmap: %s\n", envmap.c_str());
+        }
+    }
+    collect_envmaps(state);
 }
 
 void shutdown_app(AppState& state) {

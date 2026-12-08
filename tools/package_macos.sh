@@ -125,6 +125,12 @@ if [[ -d "${SAMPLE_SRC}" ]]; then
     cp "${SAMPLE_SRC}"/*.jpg "${SAMPLE_SRC}"/*.exr "${SAMPLE_SRC}"/*.png "${SAMPLE_SRC}"/*.json "${SAMPLE_DST}/" 2>/dev/null || true
 fi
 
+# ------------------------------------------------------------------ 环境贴图
+if [[ -d assets/envmaps ]]; then
+    mkdir -p "${DIST}/envmaps"
+    cp assets/envmaps/*.hdr assets/envmaps/*.exr assets/envmaps/*.png "${DIST}/envmaps/" 2>/dev/null || true
+fi
+
 # ------------------------------------------------------------------ 预设
 if [[ -d presets ]]; then
     mkdir -p "${DIST}/Presets"

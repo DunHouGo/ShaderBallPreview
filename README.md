@@ -11,7 +11,7 @@ C++23 实现，产物是**单文件可执行体**：无安装器、无额外运�
 |---|---|
 | ![纯色背景](docs/images/plank_flooring_04_preview.png) | ![影棚](docs/images/plank_flooring_04_studio.png) |
 
-图形编辑器（`sbp-gui`，拖动即时预览，松手 0.3 s 出全质量图；浅色/深色跟随系统）：
+图形编辑器（`sbp-gui`，拖动即时预览，松手 0.3 s 出全质量图；默认用随包的 studio HDRI 打光，浅色/深色跟随系统）：
 
 ![GUI 编辑器](docs/images/gui_editor_studio.png)
 
