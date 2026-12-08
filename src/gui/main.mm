@@ -37,6 +37,8 @@
 #include "imgui_impl_metal.h"
 #include "imgui_impl_osx.h"
 
+#include "theme.hpp"
+
 #include "sbp/api.hpp"
 #include "sbp/render/preset.hpp"
 #include "sbp/render/settings_io.hpp"
@@ -55,6 +57,8 @@ bool g_cjk = false;   // true when a CJK-capable font was loaded
 // text rendering in environments where taking a screen shot is not permitted.
 std::string g_capture_path;
 int g_capture_frames = 0;
+int g_capture_width = 1440;    // --capture-size WxH
+int g_capture_height = 900;
 bool g_trace = false;
 int g_drag_test_frames = 0;
 std::string g_initial_library;
@@ -334,29 +338,62 @@ AppState& app() {
     return state;
 }
 
-// ---------------------------------------------------------------- UI helpers
+// ------------------------------------------------------------------- theme
 
-void apply_style() {
-    ImGuiStyle& style = ImGui::GetStyle();
-    ImGui::StyleColorsDark();
-    style.WindowPadding = ImVec2(10, 8);
-    style.FramePadding = ImVec2(7, 4);
-    style.ItemSpacing = ImVec2(8, 6);
-    style.ScrollbarSize = 12.0f;
-    style.WindowRounding = 6.0f;
-    style.ChildRounding = 6.0f;
-    style.FrameRounding = 4.0f;
-    style.GrabRounding = 4.0f;
-    style.Colors[ImGuiCol_WindowBg] = ImVec4(0.07f, 0.075f, 0.09f, 1.00f);
-    style.Colors[ImGuiCol_ChildBg] = ImVec4(0.10f, 0.105f, 0.125f, 1.00f);
-    style.Colors[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.17f, 0.20f, 1.00f);
-    style.Colors[ImGuiCol_Header] = ImVec4(0.22f, 0.26f, 0.34f, 1.00f);
-    style.Colors[ImGuiCol_SliderGrab] = ImVec4(0.55f, 0.65f, 0.88f, 1.00f);
-    style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.68f, 0.78f, 0.98f, 1.00f);
-    style.Colors[ImGuiCol_Button] = ImVec4(0.22f, 0.26f, 0.34f, 1.00f);
-    style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.30f, 0.36f, 0.46f, 1.00f);
-    style.Colors[ImGuiCol_ButtonActive] = ImVec4(0.36f, 0.44f, 0.58f, 1.00f);
+/// SBP_UI_THEME=light|dark pins the *initial* theme (docs screenshots, CI);
+/// unset follows the macOS appearance. The View menu can still override it.
+ui::ThemeMode theme_mode_from_env() {
+    const char* raw = std::getenv("SBP_UI_THEME");
+    if (raw == nullptr) return ui::ThemeMode::Auto;
+    const std::string value(raw);
+    if (value == "light") return ui::ThemeMode::Light;
+    if (value == "dark") return ui::ThemeMode::Dark;
+    return ui::ThemeMode::Auto;
 }
+
+ui::ThemeMode g_theme_mode = theme_mode_from_env();
+
+bool system_is_dark() {
+    if (@available(macOS 10.14, *)) {
+        NSAppearance* appearance = NSApp.effectiveAppearance;
+        if (appearance != nil) {
+            NSString* best = [appearance
+                bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+            return [best isEqualToString:NSAppearanceNameDarkAqua];
+        }
+    }
+    return false;
+}
+
+bool theme_is_dark() {
+    switch (g_theme_mode) {
+        case ui::ThemeMode::Light: return false;
+        case ui::ThemeMode::Dark: return true;
+        case ui::ThemeMode::Auto: break;
+    }
+    return system_is_dark();
+}
+
+/// Re-applies the palette only when the resolved theme actually changed, so a
+/// macOS appearance switch restyles the window without a restart.
+void sync_theme() {
+    static int applied = -1;
+    const int dark = theme_is_dark() ? 1 : 0;
+    if (applied == dark) return;
+    applied = dark;
+    ui::apply_style(dark != 0);
+}
+
+/// Section header: full-width hover target and one consistent style, so a long
+/// panel scrolls in readable chunks instead of one undifferentiated column.
+bool section_header(const char* label, bool open_by_default = false) {
+    ImGui::Spacing();
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth;
+    if (open_by_default) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+    return ImGui::CollapsingHeader(label, flags);
+}
+
+// ---------------------------------------------------------------- UI helpers
 
 void load_fonts() {
     ImGuiIO& io = ImGui::GetIO();
@@ -697,10 +734,7 @@ std::string pick_save_path(const std::string& suggested_name) {
 // ---------------------------------------------------------------- UI sections
 
 void draw_material_section(AppState& state) {
-    if (!ImGui::CollapsingHeader(L("材质套图", "Material set"),
-                                 ImGuiTreeNodeFlags_DefaultOpen)) {
-        return;
-    }
+    if (!section_header(L("材质套图", "Material set"), true)) return;
     ImGui::PushItemWidth(-70);
     ImGui::InputText(L("##folder", ""), state.path_buffer, sizeof(state.path_buffer));
     ImGui::PopItemWidth();
@@ -747,7 +781,7 @@ void draw_material_section(AppState& state) {
 
 void draw_lighting_section(AppState& state) {
     sbp::LightingSettings& light = state.settings.lighting;
-    if (!ImGui::CollapsingHeader(L("灯光", "Lighting"), ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!section_header(L("灯光", "Lighting"), true)) return;
 
     ImGui::SliderFloat(L("主光方位", "Key azimuth"), &light.key_azimuth_deg, -180.0f, 180.0f,
                        "%.1f°");
@@ -779,7 +813,7 @@ void draw_lighting_section(AppState& state) {
 
 void draw_environment_section(AppState& state) {
     sbp::LightingSettings& light = state.settings.lighting;
-    if (!ImGui::CollapsingHeader(L("环境", "Environment"))) return;
+    if (!section_header(L("环境", "Environment"))) return;
     ImGui::TextDisabled("%s", light.envmap_path.empty()
                                   ? L("解析式影棚（无贴图）", "Analytic studio rig (no map)")
                                   : light.envmap_path.c_str());
@@ -800,7 +834,7 @@ void draw_environment_section(AppState& state) {
 }
 
 void draw_background_section(AppState& state) {
-    if (!ImGui::CollapsingHeader(L("背景与相机", "Background & camera"))) return;
+    if (!section_header(L("背景与相机", "Background & camera"))) return;
     int mode = static_cast<int>(state.settings.background);
     const char* modes[] = {L("透明", "Transparent"), L("渐变", "Gradient"), L("纯色", "Solid")};
     // BgMode: Transparent = 0, Gradient = 1, Solid = 2
@@ -830,7 +864,7 @@ void draw_background_section(AppState& state) {
 }
 
 void draw_material_response_section(AppState& state) {
-    if (!ImGui::CollapsingHeader(L("材质响应", "Material response"))) return;
+    if (!section_header(L("材质响应", "Material response"))) return;
     ImGui::SliderFloat(L("平铺", "Tiling"), &state.settings.tiling, 0.25f, 8.0f, "%.2f");
     ImGui::SliderFloat(L("法线强度", "Normal strength"), &state.settings.normal_strength, 0.0f,
                        3.0f, "%.2f");
@@ -839,21 +873,26 @@ void draw_material_response_section(AppState& state) {
 }
 
 void draw_output_section(AppState& state) {
-    if (!ImGui::CollapsingHeader(L("输出与后端", "Output & backend"),
-                                 ImGuiTreeNodeFlags_DefaultOpen)) {
-        return;
-    }
+    if (!section_header(L("输出与后端", "Output & backend"), true)) return;
     int width = static_cast<int>(state.settings.width);
     int height = static_cast<int>(state.settings.height);
-    ImGui::SetNextItemWidth(120);
-    if (ImGui::InputInt(L("宽", "Width"), &width, 64, 256)) {
+    // Drag fields, not steppers: two numbers separated by a x read as one value,
+    // and dragging is how every other number in the panel behaves.
+    ImGui::SetNextItemWidth(96);
+    bool resized = ImGui::DragInt("##width", &width, 3.0f, 64, 2048, "%d",
+                                  ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SameLine(0, 6);
+    ImGui::TextUnformatted("x");
+    ImGui::SameLine(0, 6);
+    ImGui::SetNextItemWidth(96);
+    resized |= ImGui::DragInt("##height", &height, 3.0f, 64, 2048, "%d",
+                              ImGuiSliderFlags_AlwaysClamp);
+    if (resized) {
         state.settings.width = static_cast<std::uint32_t>(std::clamp(width, 64, 2048));
-    }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(120);
-    if (ImGui::InputInt(L("高", "Height"), &height, 64, 256)) {
         state.settings.height = static_cast<std::uint32_t>(std::clamp(height, 64, 2048));
     }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(L("尺寸", "Size"));
     int spp = static_cast<int>(state.settings.spp);
     if (ImGui::SliderInt(L("采样", "SPP"), &spp, 1, 64)) {
         state.settings.spp = static_cast<std::uint32_t>(std::clamp(spp, 1, 64));
@@ -936,9 +975,7 @@ void draw_preset_section(AppState& state) {
         state.preset_refresh_pending = false;
         refresh_presets(state);
     }
-    if (!ImGui::CollapsingHeader(L("预设（外观）", "Presets"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        return;
-    }
+    if (!section_header(L("预设", "Presets"), true)) return;
 
     const sbp::PresetInfo* selected =
         state.preset_index >= 0 &&
@@ -979,7 +1016,7 @@ void draw_preset_section(AppState& state) {
     }
     if (selected != nullptr) {
         if (!selected->error.empty()) {
-            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "%s", selected->error.c_str());
+            ui::text_danger("%s", selected->error.c_str());
         } else {
             // The description is edited below, so only provenance is echoed here.
             std::string meta;
@@ -999,8 +1036,7 @@ void draw_preset_section(AppState& state) {
     const bool modified = !state.preset_loaded_path.empty() &&
                           !sbp::settings_equal(state.settings, state.preset_snapshot);
     if (modified) {
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1.0f), "%s",
-                           L("参数已改动，尚未保存到预设", "Modified — not saved to the preset"));
+        ui::text_warn("%s", L("参数已改动，尚未保存到预设", "Modified — not saved to the preset"));
     }
 
     ImGui::SetNextItemWidth(-1);
@@ -1009,6 +1045,11 @@ void draw_preset_section(AppState& state) {
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint(L("##presetdesc", ""), L("一句描述（可选）", "One-line note (optional)"),
                              state.preset_description, sizeof(state.preset_description));
+    // A single-line field clips whatever does not fit; the tooltip is how the
+    // whole note stays readable without growing the panel.
+    if (state.preset_description[0] != '\0' && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", state.preset_description);
+    }
 
     const std::string stem = sbp::sanitise_preset_name(state.preset_name);
     const fs::path save_path = fs::path(state.presets_directory) / (stem + ".json");
@@ -1017,7 +1058,11 @@ void draw_preset_section(AppState& state) {
     const bool confirm_overwrite =
         state.preset_confirm_overwrite && state.preset_pending_name == stem;
 
-    if (ImGui::Button(confirm_overwrite ? L("确认覆盖", "Confirm overwrite") : L("保存", "Save"))) {
+    ui::push_accent_button();
+    const bool save_clicked =
+        ImGui::Button(confirm_overwrite ? L("确认覆盖", "Confirm overwrite") : L("保存", "Save"));
+    ui::pop_accent_button();
+    if (save_clicked) {
         if (save_exists && !confirm_overwrite) {
             state.preset_confirm_overwrite = true;
             state.preset_pending_name = stem;
@@ -1126,12 +1171,11 @@ void draw_status_bar(AppState& state) {
     }
     if (!state.render_error.empty()) {
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "  %s", state.render_error.c_str());
+        ui::text_danger("  %s", state.render_error.c_str());
     }
     if (state.stats.fell_back) {
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1.0f), "%s",
-                           state.stats.fallback_reason.c_str());
+        ui::text_warn("%s", state.stats.fallback_reason.c_str());
     }
 }
 
@@ -1144,15 +1188,15 @@ void draw_preview(AppState& state) {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     draw->AddRectFilled(origin, ImVec2(origin.x + canvas.x, origin.y + canvas.y),
-                        IM_COL32(16, 17, 20, 255));
+                        ImGui::GetColorU32(ui::palette().stage), 10.0f);
 
     if (state.texture != nullptr && state.texture_width > 0 && state.texture_height > 0) {
         const float aspect = static_cast<float>(state.texture_width) /
                              static_cast<float>(state.texture_height);
-        float draw_w = canvas.x - 16.0f;
+        float draw_w = canvas.x - 28.0f;
         float draw_h = draw_w / aspect;
-        if (draw_h > canvas.y - 16.0f) {
-            draw_h = canvas.y - 16.0f;
+        if (draw_h > canvas.y - 28.0f) {
+            draw_h = canvas.y - 28.0f;
             draw_w = draw_h * aspect;
         }
         const ImVec2 image_pos(origin.x + (canvas.x - draw_w) * 0.5f,
@@ -1165,8 +1209,9 @@ void draw_preview(AppState& state) {
                 for (float x = image_pos.x; x < image_pos.x + draw_w; x += cell) {
                     const int col = static_cast<int>((x - image_pos.x) / cell) +
                                     static_cast<int>((y - image_pos.y) / cell);
-                    const ImU32 colour = (col % 2 == 0) ? IM_COL32(58, 60, 66, 255)
-                                                        : IM_COL32(46, 48, 54, 255);
+                    const ImU32 colour = (col % 2 == 0)
+                                             ? ImGui::GetColorU32(ui::palette().checker_a)
+                                             : ImGui::GetColorU32(ui::palette().checker_b);
                     draw->AddRectFilled(ImVec2(x, y),
                                         ImVec2(std::min(x + cell, image_pos.x + draw_w),
                                                std::min(y + cell, image_pos.y + draw_h)),
@@ -1178,7 +1223,7 @@ void draw_preview(AppState& state) {
         ImGui::SetCursorScreenPos(image_pos);
         ImGui::Image((ImTextureID)(intptr_t)(state.texture), ImVec2(draw_w, draw_h));
         draw->AddRect(image_pos, ImVec2(image_pos.x + draw_w, image_pos.y + draw_h),
-                      IM_COL32(120, 126, 140, 90));
+                      ImGui::GetColorU32(ui::palette().image_border));
     } else {
         ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(canvas);
@@ -1186,7 +1231,7 @@ void draw_preview(AppState& state) {
         const ImVec2 size = ImGui::CalcTextSize(text);
         draw->AddText(ImVec2(origin.x + (canvas.x - size.x) * 0.5f,
                              origin.y + (canvas.y - size.y) * 0.5f),
-                      IM_COL32(150, 155, 165, 255), text);
+                      ImGui::GetColorU32(ui::palette().text_muted), text);
     }
 
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + canvas.y + 4.0f));
@@ -1269,7 +1314,11 @@ void schedule_renders(AppState& state) {
 }
 
 void draw_menu(AppState& state) {
-    if (!ImGui::BeginMenuBar()) return;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(11, 6));
+    if (!ImGui::BeginMenuBar()) {
+        ImGui::PopStyleVar();
+        return;
+    }
     if (ImGui::BeginMenu(L("文件", "File"))) {
         if (ImGui::MenuItem(L("打开套图目录…", "Open texture folder…"))) {
             const std::string picked = pick_folder();
@@ -1303,6 +1352,22 @@ void draw_menu(AppState& state) {
             state.force_render = true;
             state.last_change = Clock::now() - std::chrono::seconds(1);
         }
+        ImGui::Separator();
+        if (ImGui::BeginMenu(L("外观", "Appearance"))) {
+            if (ImGui::MenuItem(L("跟随系统", "Follow system"), nullptr,
+                                g_theme_mode == ui::ThemeMode::Auto)) {
+                g_theme_mode = ui::ThemeMode::Auto;
+            }
+            if (ImGui::MenuItem(L("浅色", "Light"), nullptr,
+                                g_theme_mode == ui::ThemeMode::Light)) {
+                g_theme_mode = ui::ThemeMode::Light;
+            }
+            if (ImGui::MenuItem(L("深色", "Dark"), nullptr,
+                                g_theme_mode == ui::ThemeMode::Dark)) {
+                g_theme_mode = ui::ThemeMode::Dark;
+            }
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(L("帮助", "Help"))) {
@@ -1310,6 +1375,7 @@ void draw_menu(AppState& state) {
         ImGui::EndMenu();
     }
     ImGui::EndMenuBar();
+    ImGui::PopStyleVar();
 }
 
 void draw_help(AppState& state) {
@@ -1343,6 +1409,7 @@ void draw_help(AppState& state) {
 }
 
 void draw_app(AppState& state) {
+    sync_theme();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -1489,7 +1556,7 @@ void shutdown_gui(AppState& state) {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr;   // no stray imgui.ini next to the binary
-    apply_style();
+    sync_theme();
     load_fonts();
     ImGui_ImplMetal_Init(_device);
     init_app(app());
@@ -1534,8 +1601,10 @@ void shutdown_gui(AppState& state) {
     MTKView* view = (MTKView*)self.view;
     AppState& state = app();
 
-    constexpr int kWidth = 1440;
-    constexpr int kHeight = 900;
+    // --capture-size overrides this: a taller target shows the whole panel in
+    // one shot, which is how the docs image is produced.
+    const int kWidth = g_capture_width;
+    const int kHeight = g_capture_height;
 
     if (_captureTexture == nil) {
         MTLTextureDescriptor* descriptor = [MTLTextureDescriptor
@@ -1552,7 +1621,8 @@ void shutdown_gui(AppState& state) {
     pass.colorAttachments[0].texture = _captureTexture;
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-    pass.colorAttachments[0].clearColor = MTLClearColorMake(0.07, 0.075, 0.09, 1.0);
+    const ImVec4 stage = ui::palette().window_bg;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(stage.x, stage.y, stage.z, 1.0);
 
     ImGuiIO& io = ImGui::GetIO();
     if (g_drag_test_frames > 0 && _captureStep >= 6 &&
@@ -1683,6 +1753,17 @@ int main(int argc, const char* argv[]) {
         if (arg == "--capture" && i + 1 < argc) {
             g_capture_path = argv[++i];
             if (g_capture_frames == 0) g_capture_frames = 8;
+        } else if (arg == "--capture-size" && i + 1 < argc) {
+            const std::string spec(argv[++i]);
+            const std::size_t sep = spec.find('x');
+            if (sep != std::string::npos) {
+                const int w = std::atoi(spec.substr(0, sep).c_str());
+                const int h = std::atoi(spec.substr(sep + 1).c_str());
+                if (w >= 320 && h >= 240) {
+                    g_capture_width = w;
+                    g_capture_height = h;
+                }
+            }
         } else if (arg == "--frames" && i + 1 < argc) {
             g_capture_frames = std::atoi(argv[++i]);
         } else if (arg == "--library" && i + 1 < argc) {
