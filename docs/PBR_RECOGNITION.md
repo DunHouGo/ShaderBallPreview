@@ -180,7 +180,11 @@ drop map  = "brick_wall_02"        ← 聚类键 = (目录, lowercase(残干，�
 - 若残干为空（如 `BaseColor.png`），聚类键回退为整个 stem。
 - 分辨率 token 出现在**任意位置**都会被摘除：`brick_2k_basecolor` 与 `brick_4k_basecolor`
   都归到 `brick`，不再按分辨率裂套。
-- UDIM 瓦片（`1001`…）不是分辨率、也不是新素材，同样从残干里摘掉。
+- 尺寸后缀可以紧贴单词：`WoodDiffuse4K` 切成 `wood|diffuse|4k`，尺寸归入分辨率、
+  词干照常取出。只有真正像尺寸的数字才切（`v2`、`02` 这类编号留在名字里），
+  否则 `my.material.v2.diffuse` 会被拆成 `my_material_v` 这种没意义的残干。
+- UDIM 瓦片（`1001`…`1100`）不是分辨率、也不是新素材，同样从残干里摘掉。
+  `1024` 是尺寸、`1800` 是毫米尺寸，都不会被当成瓦片。
 - 噪声词 `map / tex / texture / dx / gl / directx / opengl / tga` 不参与残干。
 - **不跨子目录合并**：聚类键含父目录，`4k/` 与 `1k/` 下的同名套图各自成一套。
 - 递归深度由 `DetectOptions::max_depth`（默认 3，CLI `--max-depth`）限制；超出部分报告
@@ -230,6 +234,9 @@ set_conf  = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
 | `arm` / `orm` | AO | Roughness | Metallic |
 | `rma` | Roughness | Metallic | AO |
 | `mrao` | Metallic | Roughness | AO |
+
+命中打包图时 `NameMatch.channel_mask` 是这些通道的并集（`arm` 为 `0x7`），
+所以消费方既能按通道逐个绑定，也能一眼看出"这张文件只填了 RGB"。
 
 解码期只解码一次纹理，着色时按掩码采样。`DetectOptions::split_packed_maps=false`
 （CLI 无对应开关，SDK 可用）时打包图不展开，只作为单张绑定保留。

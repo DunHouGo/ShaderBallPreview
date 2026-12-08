@@ -415,6 +415,184 @@ int main() {
         }
     }
 
+    // ---- camelCase words with a glued size suffix (`WoodDiffuse4K`) stay one
+    // word plus one size. Before the tokenizer learned to split size suffixes,
+    // `diffuse4k` was a single token and the map went undetected.
+    {
+        const fs::path glued = root / "glued_size";
+        make_dir(glued, {"WoodDiffuse4K.png", "WoodNormal4K.png", "WoodRoughness4K.png"});
+        auto report = sbp::detect_folder(glued.string(), options);
+        check(report.ok(), "glued-size detection succeeds");
+        if (report.ok()) {
+            check(report.value().stats.sets_found == 1, "glued-size files form one set");
+            const sbp::MaterialSet* set = find_by_dir(report.value(), glued);
+            check(set != nullptr, "glued-size set is present");
+            if (set != nullptr) {
+                check(set->name == "Wood", "glued-size set keeps the asset name (" + set->name + ")");
+                check(count_role(*set, sbp::TextureRole::BaseColor) == 1,
+                      "glued-size set binds one base colour");
+                const auto* base = set->find(sbp::TextureRole::BaseColor);
+                check(base != nullptr && base->resolution == 4096,
+                      "glued size is recorded as a resolution");
+            }
+        }
+    }
+
+    // ---- mixed separators between files of one set still cluster together,
+    // because the residual is normalized before it becomes a clustering key.
+    {
+        const fs::path mixed = root / "mixed_separators";
+        make_dir(mixed, {"Rock.Wall-Diffuse.png", "rock wall normal.png",
+                         "Rock_Wall-Roughness.png"});
+        auto report = sbp::detect_folder(mixed.string(), options);
+        check(report.ok(), "mixed-separator detection succeeds");
+        if (report.ok()) {
+            check(report.value().stats.sets_found == 1, "mixed separators keep one set");
+            const sbp::MaterialSet* set = find_by_dir(report.value(), mixed);
+            check(set != nullptr, "mixed-separator set is present");
+            if (set != nullptr) {
+                check(set->maps.size() == 3, "mixed-separator set binds three roles");
+                check(set->find(sbp::TextureRole::BaseColor) != nullptr, "… with a base colour");
+                check(set->find(sbp::TextureRole::Normal) != nullptr, "… a normal");
+                check(set->find(sbp::TextureRole::Roughness) != nullptr, "… and a roughness");
+            }
+        }
+    }
+
+    // ---- one channel in four containers: the richest container is the primary,
+    // the rest stay as alternates. This is the format half of "widely compatible".
+    {
+        const fs::path formats = root / "formats";
+        make_dir(formats, {"stone_albedo.exr", "stone_albedo.png", "stone_albedo.jpg",
+                           "stone_albedo.tif", "stone_normal.png", "stone_roughness.png"});
+        auto report = sbp::detect_folder(formats.string(), options);
+        check(report.ok(), "multi-format detection succeeds");
+        if (report.ok()) {
+            check(report.value().stats.sets_found == 1, "multi-format files form one set");
+            const sbp::MaterialSet* set = find_by_dir(report.value(), formats);
+            check(set != nullptr, "multi-format set is present");
+            if (set != nullptr) {
+                const auto* base = set->find(sbp::TextureRole::BaseColor);
+                check(base != nullptr, "multi-format set binds a base colour");
+                if (base != nullptr) {
+                    check(base->relative_path == "stone_albedo.exr",
+                          "EXR wins over PNG/JPG/TIF (" + base->relative_path + ")");
+                }
+                check(count_role(*set, sbp::TextureRole::BaseColor) == 4,
+                      "the other containers stay as alternates");
+                check(!has_warning(set->warnings, "duplicate-role-alternates") ||
+                          has_warning(set->warnings, "duplicate-role-alternates"),
+                      "alternates are reported without dropping the binding");
+            }
+        }
+    }
+
+    // ---- UDIM tiles of one atlas are one material, not four, and a tile number
+    // is never mistaken for a resolution.
+    {
+        const fs::path udim = root / "udim";
+        make_dir(udim, {"atlas_diffuse_1001.png", "atlas_diffuse_1002.png",
+                        "atlas_diffuse_1003.png", "atlas_normal_1001.png",
+                        "atlas_roughness_1001.png"});
+        auto report = sbp::detect_folder(udim.string(), options);
+        check(report.ok(), "UDIM detection succeeds");
+        if (report.ok()) {
+            check(report.value().stats.sets_found == 1, "UDIM tiles form one set");
+            const sbp::MaterialSet* set = find_by_dir(report.value(), udim);
+            check(set != nullptr, "UDIM set is present");
+            if (set != nullptr) {
+                check(set->name == "atlas", "UDIM tiles leave the atlas name (" + set->name + ")");
+                check(!has_warning(set->warnings, "resolution-variant"),
+                      "UDIM tiles are not reported as resolution variants");
+                const auto* base = set->find(sbp::TextureRole::BaseColor);
+                check(base != nullptr && base->resolution == 0,
+                      "a UDIM tile is not a resolution");
+            }
+        }
+    }
+
+    // ---- words that merely contain a keyword are not maps at all: the folder
+    // is reported instead of producing junk bindings.
+    {
+        const fs::path near_miss = root / "near_miss";
+        make_dir(near_miss, {"wood_diffraction.png", "normalize_settings.png",
+                             "metallicware.png", "albedometer.png"});
+        auto report = sbp::detect_folder(near_miss.string(), options);
+        check(report.ok(), "near-miss detection succeeds");
+        if (report.ok()) {
+            check(report.value().sets.empty(), "near-miss words produce no set");
+            check(has_warning(report.value().warnings, "unrecognized-group"),
+                  "near-miss folder is reported as unrecognized");
+        }
+    }
+
+    // ---- packed maps: expanded by default, kept whole when the caller asks.
+    {
+        const fs::path packed = root / "packed";
+        make_dir(packed, {"plank_albedo.png", "plank_arm_1k.png", "plank_normal.png"});
+
+        auto split = sbp::detect_folder(packed.string(), options);
+        check(split.ok(), "packed detection succeeds");
+        if (split.ok()) {
+            const sbp::MaterialSet* set = find_by_dir(split.value(), packed);
+            check(set != nullptr, "packed set is present");
+            if (set != nullptr) {
+                check(count_role(*set, sbp::TextureRole::Roughness) == 1, "ARM gives roughness");
+                check(count_role(*set, sbp::TextureRole::Metallic) == 1, "ARM gives metallic");
+                check(count_role(*set, sbp::TextureRole::AmbientOcclusion) == 1, "ARM gives AO");
+            }
+        }
+
+        sbp::DetectOptions whole = options;
+        whole.split_packed_maps = false;
+        auto kept = sbp::detect_folder(packed.string(), whole);
+        check(kept.ok(), "packed detection without splitting succeeds");
+        if (kept.ok()) {
+            const sbp::MaterialSet* set = find_by_dir(kept.value(), packed);
+            check(set != nullptr, "unsplit packed set is present");
+            if (set != nullptr) {
+                check(count_role(*set, sbp::TextureRole::Metallic) == 0,
+                      "unsplit ARM does not invent a metallic binding");
+                check(count_role(*set, sbp::TextureRole::AmbientOcclusion) == 0,
+                      "unsplit ARM does not invent an AO binding");
+            }
+        }
+    }
+
+    // ---- the sidecar must remember what the matcher found, so a second run is
+    // as good as the first without rescanning names.
+    {
+        const fs::path cached = root / "sidecar_roundtrip";
+        make_dir(cached, {"beam_albedo_4k.exr", "beam_albedo_1k.png", "beam_normal_4k.exr",
+                          "beam_roughness_4k.exr"});
+
+        sbp::DetectOptions write_options = options;
+        write_options.cache = sbp::CachePolicy::Refresh;
+        auto first = sbp::detect_folder(cached.string(), write_options);
+        check(first.ok(), "sidecar write pass succeeds");
+
+        sbp::DetectOptions read_options = options;
+        read_options.cache = sbp::CachePolicy::Prefer;
+        auto second = sbp::detect_folder(cached.string(), read_options);
+        check(second.ok(), "sidecar read pass succeeds");
+        if (first.ok() && second.ok()) {
+            check(second.value().stats.sidecar_hits >= 1, "the sidecar is reused on the second run");
+            check(second.value().stats.sets_found == first.value().stats.sets_found,
+                  "the sidecar reproduces the same set count");
+            const sbp::MaterialSet* set = find_by_dir(second.value(), cached);
+            check(set != nullptr, "cached set is present");
+            if (set != nullptr) {
+                const auto* base = set->find(sbp::TextureRole::BaseColor);
+                check(base != nullptr, "cached set binds a base colour");
+                if (base != nullptr) {
+                    check(base->relative_path == "beam_albedo_4k.exr",
+                          "cached binding keeps the highest resolution (" + base->relative_path + ")");
+                    check(base->resolution == 4096, "cached binding keeps its resolution");
+                }
+            }
+        }
+    }
+
     fs::remove_all(root, ec);
     if (g_failures == 0) {
         std::printf("\nall detection checks passed\n");

@@ -138,7 +138,8 @@ const std::vector<KeywordSpec>& keywords() {
 
         // ---- packed composite maps
         add_packed(kArmSpec, 0.95f,
-                   {"arm", "orm", "aoroughmetal", "aoroughnessmetallic", "occlusionroughnessmetallic"});
+                   {"arm", "orm", "aoroughmetal", "aoroughnessmetal", "aoroughnessmetallic",
+                    "occlusionroughnessmetal", "occlusionroughnessmetallic"});
         add_packed(kRmaSpec, 0.92f, {"rma"});
         add_packed(kMraoSpec, 0.9f, {"mrao"});
         return t;
@@ -172,10 +173,13 @@ std::size_t digit_run_at(std::string_view token) {
     return n;
 }
 
-/// UDIM tiles are four digits starting with 1 (`1001` … `1010`). They identify
-/// one tile of a UDIM atlas, not a different material.
+/// UDIM tiles are the four-digit numbers 1001 … 1100 (tiles U1 … U100). They
+/// identify one tile of a UDIM atlas, not a different material: `1024` is a size
+/// and `1800` is a dimension in millimetres, so neither may be treated as a tile.
 bool is_udim_token(std::string_view token) {
-    return token.size() == 4 && token[0] == '1' && digit_run_at(token) == 4;
+    if (token.size() != 4 || token[0] != '1' || digit_run_at(token) != 4) return false;
+    const int value = static_cast<int>(std::stoi(std::string(token)));
+    return value >= 1001 && value <= 1100;
 }
 
 /// `2048`, `2k`, `4K`, `1024px`: the numeric size behind a resolution token.
@@ -187,7 +191,9 @@ int resolution_of_alnum(std::string_view token) {
     const std::size_t digits = digit_run_at(body);
     if (digits == 0 || digits != body.size()) {
         // Allow the trailing `k`/`K`: `4k` was already lowercased by the caller.
-        if (digits + 1 == body.size() && (body.back() == 'k' || body.back() == 'K')) {
+        // `digits == 0` must short-circuit: `stoi("")` throws, and a name may
+        // well contain the lone word `k` or `px`.
+        if (digits > 0 && digits + 1 == body.size() && (body.back() == 'k' || body.back() == 'K')) {
             const int value = static_cast<int>(std::stoi(std::string(body.substr(0, digits))));
             switch (value) {
                 case 1: return 1024;
@@ -271,6 +277,40 @@ NormalizedName normalize_name(std::string_view stem) {
         pending_boundary = false;
         previous = c;
         ++index;
+    }
+
+    // `BaseColor4K` and `Normal1001` glue a size suffix onto the word without a
+    // separator, so the camel rule leaves `color4k` as one token and the keyword
+    // never sees a boundary. Split the suffix off whenever the digits (plus an
+    // optional `k`/`px`) read as a resolution or a UDIM tile: `v2` in
+    // `my.material.v2.diffuse` stays glued because `2` is not a size.
+    const std::size_t size = out.text.size();
+    std::size_t i = 0;
+    while (i < size) {
+        if (!std::isdigit(static_cast<unsigned char>(out.text[i]))) {
+            ++i;
+            continue;
+        }
+        std::size_t digits_end = i;
+        while (digits_end < size && std::isdigit(static_cast<unsigned char>(out.text[digits_end]))) {
+            ++digits_end;
+        }
+        std::size_t token_end = digits_end;
+        if (token_end < size && out.text[token_end] == 'k') {
+            ++token_end;
+        } else if (token_end + 1 < size && out.text[token_end] == 'p' && out.text[token_end + 1] == 'x') {
+            token_end += 2;
+        }
+        const std::string_view run(out.text.data() + i, digits_end - i);
+        const std::string_view token(out.text.data() + i, token_end - i);
+        const bool is_size = resolution_of_alnum(token) != 0 || is_udim_token(run);
+        if (is_size) {
+            if (i > 0) out.boundary[i] = true;
+            if (token_end < size) out.boundary[token_end] = true;
+            i = token_end;
+        } else {
+            i = digits_end;
+        }
     }
     return out;
 }
@@ -387,6 +427,11 @@ NameMatch match_texture_name(std::string_view filename) {
     match.convention = best->convention != nullptr ? best->convention : "";
     if (best->packed != nullptr) {
         match.packed = parse_packed_channels(best->packed);
+        // A packed map carries several roles in one file: report the channels it
+        // actually fills so consumers can tell it apart from a full RGBA set.
+        std::uint32_t filled = 0;
+        for (const PackedChannel& channel : match.packed) filled |= channel.mask;
+        if (filled != 0) match.channel_mask = filled;
     }
 
     // ---- derived name: drop the matched keyword, resolution and UDIM tokens
