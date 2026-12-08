@@ -37,7 +37,6 @@ struct SbpPbrParams {
 
     float fill_intensity;
     float env_intensity;
-    float floor_y;
     float height_texel_w;   // 1 / height-map width
     float height_texel_h;   // 1 / height-map height
 
@@ -46,8 +45,7 @@ struct SbpPbrParams {
     int grid;
     int tonemap;      // 0 aces, 1 agx, 2 reinhard, 3 linear
 
-    int background;   // 0 gradient, 1 solid, 2 transparent
-    int floor_on;
+    int background;   // 0 transparent, 1 solid
     int spec_gloss;
     int share_arm;    // 1 when roughness and metallic reference the same texture
 

@@ -166,7 +166,7 @@ ShaderBallPreview ${VERSION}（macOS ${ARCH}）
 
 三、可以试这些
   ./sbp render Samples/plank_flooring_04 --bg transparent --out alpha.png
-  ./sbp render Samples/plank_flooring_04 --bg gradient --floor --out studio.png
+  ./sbp render Samples/plank_flooring_04 --bg solid --bg-color F2F2F2 --out solid.png
   ./sbp render Samples/plank_flooring_04 --key-azimuth 120 --key-intensity 3 --out key.png
   ./sbp render Samples/plank_flooring_04 --preset "Catalogue flat" --out flat.png
   SBP_DISABLE_GPU=1 ./sbp render Samples/plank_flooring_04 --out cpu.png --json

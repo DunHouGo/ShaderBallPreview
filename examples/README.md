@@ -48,17 +48,14 @@ plank_flooring_04  [polyhaven]  conf=1.00  MetallicRoughness
 ## 2. 渲染与背景
 
 ```bash
-# 默认：纯色背景（#17191D）+ 无地面，适合材质目录/缩略图
+# 默认：透明背景（alpha PNG），适合直接合成到目录/网页
 sbp render examples/plank_flooring_04 --out examples/out/default.png --spp 16
 
-# 透明背景（alpha PNG，自动关闭地面）
-sbp render examples/plank_flooring_04 --out examples/out/transparent.png --bg transparent
+# 纯色背景（默认 #181818），适合材质目录缩略图
+sbp render examples/plank_flooring_04 --out examples/out/solid.png --bg solid
 
 # 白色纯色背景（十六进制值精确输出）
-sbp render examples/plank_flooring_04 --out examples/out/white.png --bg-color F2F2F2
-
-# 影棚风格：渐变背景 + 地面接触阴影
-sbp render examples/plank_flooring_04 --out examples/out/studio.png --bg gradient --floor
+sbp render examples/plank_flooring_04 --out examples/out/white.png --bg solid --bg-color F2F2F2
 
 # 等距柱状环境贴图（仓库自带 CC0 影棚图），旋转 30°
 sbp render examples/plank_flooring_04 --out examples/out/hdr.png \
@@ -69,8 +66,8 @@ sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json \
     --out examples/out/from_config.png
 ```
 
-输出尺寸默认 512×512、每像素 16 次超采样。Apple M4 上 512²/16spp：纯色背景 **≈ 6 ms**，
-含地面 ≈ 18 ms（Metal 后端）；CPU 后端约 56 ms。
+输出尺寸默认 512×512、每像素 16 次超采样。Apple M4 上 512²/16spp（Metal 后端）**≈ 6 ms**；
+Windows 上 RTX 4080（Direct3D 12 后端）**≈ 5 ms**；CPU 参考实现约 56 ms。
 
 ## 3. 灯光 / 环境参数
 
@@ -85,11 +82,10 @@ sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json \
 | `--tiling` | 2 | UV 重复次数（参考查看器的 1x/2x/4x/8x） |
 | `--exposure` | 0 | 曝光（档） |
 | `--tonemap` | aces | aces / agx / reinhard / linear |
-| `--bg` | gradient | gradient / solid / transparent |
-| `--no-floor` | 关 | 去掉地面，仅保留材质球 |
+| `--bg` | transparent | transparent / solid |
 | `--camera-yaw` / `--camera-pitch` / `--distance` | 0 / 9 / 1.0 | 相机环绕与取景 |
 
-三种典型布光（`run_plank_flooring.sh` 会全部生成；如需地面请加 `--bg gradient --floor`）：
+三种典型布光（`run_plank_flooring.sh` 会全部生成）：
 
 ```bash
 # 低照度：压暗主光、抬高曝光，看暗部材质表现
@@ -101,9 +97,9 @@ sbp render examples/plank_flooring_04 --out examples/out/hardlight.png \
     --key-azimuth 120 --key-elevation 12 --key-intensity 4.5 \
     --fill-intensity 0.05 --env-intensity 0.25 --tiling 1
 
-# 透明背景 + 无地面：用于合成到文档/网页
-sbp render examples/plank_flooring_04 --out examples/out/nobg.png \
-    --bg transparent --no-floor
+# 纯色背景 + 低照度：暗部材质检查
+sbp render examples/plank_flooring_04 --out examples/out/lowkey_solid.png \
+    --bg solid --key-intensity 0.15 --exposure 1.2
 ```
 
 ## 4. 批量
@@ -125,7 +121,7 @@ sbp batch examples --out examples/out/batch --json
    两者现在直接参与着色；`disp_1k.png`（16-bit）继续提供大尺度沟槽，与法线**叠加**。
    未启用 OpenEXR 时会回退：Roughness ← `arm.G`，Normal ← 置换凹凸，并给出 `texture-unreadable` 警告。
 2. **GPU**：macOS 默认走 Metal 计算后端（Apple Silicon 512²/16spp ≈ 6 ms，纯色背景），无需窗口；`--backend cpu` 可切到参考实现做像素对比。Windows 走 Direct3D 12 计算后端（512²/16spp ≈ 5 ms），同样可用 `--backend cpu` 做对照。
-3. **地面**：默认关闭（纯色/透明背景才是产出默认值）；`--floor` 开启影棚地面与接触阴影，成本约 3 倍。
+
 3. **法线约定**：`nor_gl` → `opengl`；若换成 `nor_dx`，侧车会记录 `directx`，渲染前自动翻转绿通道。
 
 ## 6. 素材来源

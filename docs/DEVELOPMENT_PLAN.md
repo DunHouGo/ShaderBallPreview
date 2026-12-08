@@ -346,7 +346,7 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 | M2.1 | 完成 | EXR 两级解码：内置 tinyexr（无依赖，NONE/RLE/ZIP/ZIPS/PIZ/PXR24）+ 可选 OpenEXR（DWAA/DWAB）；tiled、Y 通道、EXR 输出（fp32/ZIP） |
 | M2.2 | 完成（macOS） | 读取 PNG/JPG/BMP/TGA/PSD/GIF/HDR/TIFF/EXR；TIFF 内置解码（条带/瓦片、NONE/LZW/Deflate/PackBits、8/16-bit、float32、Predictor 2、灰度/RGB/调色板），LZW 用 libtiff 生成的大图交叉验证；KTX2 仍未覆盖 |
 | M2.3 | 完成（macOS） | Metal 着色器运行时编译（无需离线工具链），已适配 MSL 4 的地址空间规则；Vulkan 按 ADR 0003 降为可选 |
-| M2.4 | 完成 | 背景模式：纯色（按 sRGB 精确输出）/ 透明 alpha / 渐变，显示空间合成；地面改为 `--floor` 显式开启；背景快速路径与半精度纹理优化 |
+| M2.4 | 完成 | 背景模式：透明 alpha / 纯色（按 sRGB 精确输出），显示空间合成；背景快速路径与半精度纹理优化 |
 | M2.5 | 完成 | 等距柱状环境贴图（HDR/EXR/PNG，CPU 预滤波 mip + 32×16 辐照度，双后端共用）；细粒度灯光：主光色/尺寸、补光色、轮廓强度、平坦环境；环境模式 CPU/GPU 一致性 41–63 dB |
 | M2.6 | 完成 | tinyexr + miniz 内置：精简版 683 KB 且 0 个非系统 dylib，常见 ZIP/PIZ EXR 无需 OpenEXR |
 | M2.7 | 完成（macOS） | GUI 编辑器 `sbp-gui`：Dear ImGui + Metal，拖动草稿（640/4spp）/ 松手全质量；套图切换、全部灯光与背景参数、Metal/CPU 切换、PNG/EXR 导出、预设 JSON（复用 `settings_io`）；离屏 `--capture` 可做布局回归 |

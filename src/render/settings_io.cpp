@@ -38,7 +38,6 @@ Tonemap tonemap_from_name(const std::string& name) {
 const char* bg_name(BgMode mode) {
     switch (mode) {
         case BgMode::Transparent: return "transparent";
-        case BgMode::Gradient: return "gradient";
         case BgMode::Solid: break;
     }
     return "solid";
@@ -46,7 +45,6 @@ const char* bg_name(BgMode mode) {
 
 BgMode bg_from_name(const std::string& name) {
     if (name == "solid") return BgMode::Solid;
-    if (name == "gradient") return BgMode::Gradient;
     return BgMode::Transparent;   // unknown / missing -> the RenderSettings default
 }
 
@@ -93,7 +91,6 @@ std::string settings_to_json(const RenderSettings& s) {
                            s.lighting.fill_color[2]};
     light["rim_intensity"] = s.lighting.rim_intensity;
     light["ambient"] = s.lighting.ambient;
-    light["ground_plane"] = s.lighting.ground_plane;
 
     json camera;
     camera["yaw_deg"] = s.camera.yaw_deg;
@@ -186,7 +183,6 @@ Result<RenderSettings> settings_from_json(const std::string& text) {
             std::clamp(read_float(*light, "rim_intensity", s.lighting.rim_intensity), 0.0f, 8.0f);
         s.lighting.ambient = std::clamp(read_float(*light, "ambient", s.lighting.ambient),
                                         0.0f, 4.0f);
-        s.lighting.ground_plane = read_bool(*light, "ground_plane", s.lighting.ground_plane);
     }
 
     if (const auto camera = doc.find("camera"); camera != doc.end() && camera->is_object()) {
@@ -257,7 +253,7 @@ bool settings_equal(const RenderSettings& a, const RenderSettings& b) {
         la.key_azimuth_deg != lb.key_azimuth_deg ||
         la.key_elevation_deg != lb.key_elevation_deg || la.key_size_deg != lb.key_size_deg ||
         la.fill_intensity != lb.fill_intensity || la.rim_intensity != lb.rim_intensity ||
-        la.ambient != lb.ambient || la.ground_plane != lb.ground_plane) {
+        la.ambient != lb.ambient) {
         return false;
     }
     for (int i = 0; i < 3; ++i) {

@@ -3,7 +3,7 @@
 // Direct3D 12 compute kernel: analytic shader-ball preview (cs_5_0).
 //
 // This is a term-for-term port of shaders/metal/pbr_preview.metal, which is in
-// turn a mirror of src/render/cpu_backend.cpp: camera basis, sphere/floor
+// turn a mirror of src/render/cpu_backend.cpp: camera basis, sphere
 // intersection, GGX direct lighting, procedural studio IBL, normal-map +
 // displacement bump, ACES/AgX tonemap and sRGB encode are evaluated in the same
 // order with the same constants, so the CPU, Metal and D3D12 paths agree to
@@ -14,7 +14,7 @@
 // buffer rather than a constant buffer. A cbuffer would break the shared layout:
 // constant-buffer arrays of scalars stride a full 16-byte register, so
 // `int slot_chan[8]` would occupy 128 bytes where the host struct has 32. A
-// structured buffer keeps the plain C layout, so the same 336-byte header serves
+// structured buffer keeps the plain C layout, so the same 328-byte header serves
 // the host, the Metal kernel and this shader.
 //
 // Bindings: t12 params (root SRV), t0..t7 material slots, t9 environment,
@@ -86,7 +86,6 @@ struct Surface {
     float3 b;
     float u;
     float v;
-    bool is_floor;
 };
 
 struct SlotSample {
@@ -134,11 +133,8 @@ float3 env_color(EnvRig rig, float3 dir, float lobe_scale, float width_mul) {
 
 // Backdrop in display space (sRGB 0..1): bypasses exposure and tonemapping so a
 // solid colour comes out exactly as requested.
-float3 backdrop(const float bg_color[4], int background, float3 d) {
-    // enum BgMode: 0 transparent, 1 gradient, 2 solid
-    if (background == 2) return float3(bg_color[0], bg_color[1], bg_color[2]);
-    const float t = smoothstepf(-0.6f, 0.8f, d.y);
-    return mixv(float3(0.043f, 0.047f, 0.055f), float3(0.165f, 0.180f, 0.212f), t);
+float3 flat_background(const float bg_color[4]) {
+    return float3(bg_color[0], bg_color[1], bg_color[2]);
 }
 
 float3 rotate_y(float3 v, float rotation) {
@@ -289,24 +285,22 @@ void pbr_preview(uint3 gid : SV_DispatchThreadID) {
     const float env_intensity = p.env_intensity;
     const float tiling = max(p.tiling, 0.05f);
     const float exposure = pow(2.0f, p.exposure);
-    const bool floor_on = p.floor_on != 0;
 
     const float ndc_x0 = ((float)x + 0.5f) / (float)p.width * 2.0f - 1.0f;
     const float ndc_y0 = 1.0f - ((float)y + 0.5f) / (float)p.height * 2.0f;
     const float3 pixel_dir = normalize3(forward + right * (ndc_x0 * p.aspect * p.tan_half_fov) +
                                         up * (ndc_y0 * p.tan_half_fov));
 
-    // Fast path: a pixel whose centre ray clears the sphere silhouette AND sits
-    // above the floor horizon cannot hit anything, so the whole sample loop is
-    // skipped. Background pixels are a large share of a catalogue preview.
+    // Fast path: a pixel whose centre ray clears the sphere silhouette cannot
+    // hit anything, so the whole sample loop is skipped. Background pixels are a
+    // large share of a catalogue preview.
     {
         const float distance_to_axis = length(cross(eye, pixel_dir));
-        const bool above_horizon = pixel_dir.y >= 0.0f;
-        if (distance_to_axis > kSphereRadius * 1.02f && (!floor_on || above_horizon)) {
+        if (distance_to_axis > kSphereRadius * 1.02f) {
             if (p.background == 0) {
                 g_output[pixel] = float4(0.0f, 0.0f, 0.0f, 0.0f);
             } else {
-                const float3 bg = backdrop(p.bg_color, p.background, pixel_dir);
+                const float3 bg = flat_background(p.bg_color);
                 g_output[pixel] = float4(sat(bg.x), sat(bg.y), sat(bg.z), 1.0f);
             }
             return;
@@ -315,7 +309,6 @@ void pbr_preview(uint3 gid : SV_DispatchThreadID) {
 
     float3 accum = float3(0.0f, 0.0f, 0.0f);
     float alpha_sum = 0.0f;
-    float fade_sum = 0.0f;
 
     const int grid = p.grid;
     for (int sy = 0; sy < grid; ++sy) {
@@ -342,41 +335,22 @@ void pbr_preview(uint3 gid : SV_DispatchThreadID) {
                     t_sphere = t0 > 1e-4f ? t0 : (t1 > 1e-4f ? t1 : -1.0f);
                 }
             }
-            float t_floor = -1.0f;
-            if (floor_on && dir.y < -1e-4f) {
-                const float t = (p.floor_y - eye.y) / dir.y;
-                if (t > 1e-4f) t_floor = t;
-            }
-
             // Misses only affect coverage; the backdrop is composited in display
             // space after tonemapping.
-            if (t_sphere < 0.0f && t_floor < 0.0f) continue;
+            if (t_sphere < 0.0f) continue;
 
-            const bool hit_floor = t_floor > 0.0f && (t_sphere < 0.0f || t_floor < t_sphere);
-            const float t_hit = hit_floor ? t_floor : t_sphere;
-            const float3 pt = eye + dir * t_hit;
+            const float3 pt = eye + dir * t_sphere;
 
             Surface surf;
             surf.p = pt;
-            surf.is_floor = hit_floor;
-            float3 n;
-            if (hit_floor) {
-                n = float3(0.0f, 1.0f, 0.0f);
-                surf.u = pt.x * tiling * 0.5f + 0.5f;
-                surf.v = pt.z * tiling * 0.5f + 0.5f;
-            } else {
-                n = normalize3(pt);
-                const float phi = atan2(n.z, n.x);
-                const float theta = acos(sat(n.y));
-                surf.u = 0.5f + phi / (2.0f * kPi);
-                surf.v = theta / kPi;
-            }
+            const float3 n = normalize3(pt);
+            const float phi = atan2(n.z, n.x);
+            const float theta = acos(sat(n.y));
+            surf.u = 0.5f + phi / (2.0f * kPi);
+            surf.v = theta / kPi;
             surf.n = n;
-            {
-                const float phi = atan2(n.z, n.x);
-                surf.t = normalize3(float3(-sin(phi), 0.0f, cos(phi)));
-                surf.b = normalize3(cross(surf.t, n));
-            }
+            surf.t = normalize3(float3(-sin(phi), 0.0f, cos(phi)));
+            surf.b = normalize3(cross(surf.t, n));
 
             const float u = surf.u * tiling;
             const float v = surf.v * tiling;
@@ -404,14 +378,9 @@ void pbr_preview(uint3 gid : SV_DispatchThreadID) {
             roughness = clamp(roughness, 0.045f, 1.0f);
             if (p.debug_rough >= 0.0f) roughness = p.debug_rough;
             metallic = sat(metallic);
-            if (hit_floor) {
-                // The backdrop must not mirror the studio at grazing angles.
-                roughness = max(roughness, 0.85f);
-                metallic = 0.0f;
-            }
             const float ao = slot_scalar(5, s_ao, 1.0f);
-            // A finite key size widens the highlight and the shadow penumbra
-            // without integrating over the source's solid angle.
+            // A finite key size widens the highlight without integrating over the
+            // source's solid angle.
             const float direct_rough = sqrt(roughness * roughness + key_size * key_size * 0.25f);
 
             float3 n_shade = n;
@@ -446,29 +415,11 @@ void pbr_preview(uint3 gid : SV_DispatchThreadID) {
 
             float3 color = float3(0.0f, 0.0f, 0.0f);
 
-            // Key light, with the floor shadowed by the sphere. The penumbra
-            // widens with the key's angular size, exactly like the CPU path.
-            {
-                const float3 l = rig.key_dir;
-                float shadow = 1.0f;
-                const float b = dot(pt, l);
-                const float c = dot(pt, pt) - kSphereRadius * kSphereRadius;
-                const float disc = b * b - c;
-                if (!hit_floor && disc > 0.0f) {
-                    shadow = 1.0f;
-                } else if (disc > 0.0f) {
-                    const float t0 = -b - sqrt(disc);
-                    if (t0 > 1e-4f) {
-                        const float3 closest = pt + l * b;
-                        const float d = length(closest);
-                        shadow = smoothstepf(1.0f - 0.04f - key_size * 0.5f,
-                                             1.0f + 0.16f + key_size * 1.5f, d);
-                    }
-                }
-                color = color +
-                        shade_direct(n_shade, view, l, key_radiance, diffuse, f0, direct_rough) *
-                            shadow;
-            }
+            // Key light. The only geometry is a convex sphere, so nothing ever
+            // shadows the key: the analytic penumbra term existed solely for the
+            // ground plane.
+            color = color + shade_direct(n_shade, view, rig.key_dir, key_radiance, diffuse, f0,
+                                         direct_rough);
             color = color + shade_direct(n_shade, view, rig.fill_dir, fill_radiance, diffuse, f0,
                                          min(direct_rough + 0.15f, 1.0f));
             if (p.ambient > 0.0f) color = color + diffuse * p.ambient;
@@ -505,14 +456,6 @@ void pbr_preview(uint3 gid : SV_DispatchThreadID) {
                 color = color + env_diffuse + env_spec;
             }
 
-            if (hit_floor) {
-                color = color * 0.50f;
-                const float radial = sqrt(pt.x * pt.x + pt.z * pt.z);
-                const float contact = mixf(0.35f, 1.0f, smoothstepf(1.02f, 2.4f, radial));
-                color = color * contact;
-                fade_sum = fade_sum + smoothstepf(2.2f, 6.0f, radial);
-            }
-
             if (s_emis.used) color = color + float3(s_emis.rgba.x, s_emis.rgba.y, s_emis.rgba.z);
 
             accum = accum + color;
@@ -543,14 +486,12 @@ void pbr_preview(uint3 gid : SV_DispatchThreadID) {
 
     float3 display = encode_display(c);
 
-    // Floor fades into the backdrop after tonemapping to avoid a seam.
-    const float fade = sat(fade_sum * inv);
-    const float3 bg = backdrop(p.bg_color, p.background, pixel_dir);
-    if (fade > 0.0f) display = mixv(display, bg, fade);
-
     // Transparent output keeps straight alpha; opaque output composites the
     // backdrop into RGB and advertises alpha=1 (see the MSL kernel for why).
-    if (p.background != 0) display = bg + (display - bg) * alpha;
+    if (p.background != 0) {
+        const float3 bg = flat_background(p.bg_color);
+        display = bg + (display - bg) * alpha;
+    }
     const float out_alpha = (p.background == 0) ? alpha : 1.0f;
     g_output[pixel] = float4(sat(display.x), sat(display.y), sat(display.z), out_alpha);
 }

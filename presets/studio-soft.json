@@ -16,7 +16,7 @@
     "tiling": 2.0,
     "normal_strength": 1.0,
     "height_strength": 0.35,
-    "background": "gradient",
+    "background": "solid",
     "camera": {
       "yaw_deg": 0.0,
       "pitch_deg": 8.0,
@@ -32,8 +32,7 @@
       "fill_intensity": 0.45,
       "fill_color": [0.72, 0.81, 0.95],
       "rim_intensity": 1.4,
-      "ambient": 0.02,
-      "ground_plane": false
+      "ambient": 0.02
     }
   }
 }

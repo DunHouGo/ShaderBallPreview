@@ -26,30 +26,26 @@ echo "== detect =="
 "$SBP" detect "$SET"
 
 echo
-echo "== default: solid backdrop, no floor (catalogue look) =="
+echo "== default: transparent backdrop (alpha PNG, product shot) =="
 "$SBP" render "$SET" --out "$OUT/plank_flooring_04_default.png" \
     --width 512 --height 512 --spp 16 --quiet
 
-echo "== transparent backdrop (alpha PNG, floor auto-disabled) =="
-"$SBP" render "$SET" --out "$OUT/plank_flooring_04_transparent.png" \
-    --width 512 --height 512 --spp 16 --quiet --bg transparent
+echo "== solid backdrop, default dark grey =="
+"$SBP" render "$SET" --out "$OUT/plank_flooring_04_solid.png" \
+    --width 512 --height 512 --spp 16 --quiet --bg solid
 
 echo "== solid white backdrop =="
 "$SBP" render "$SET" --out "$OUT/plank_flooring_04_white.png" \
-    --width 512 --height 512 --spp 16 --quiet --bg-color F2F2F2
-
-echo "== studio: gradient backdrop + floor + contact shadow =="
-"$SBP" render "$SET" --out "$OUT/plank_flooring_04_studio.png" \
-    --width 512 --height 512 --spp 16 --quiet --bg gradient --floor
+    --width 512 --height 512 --spp 16 --quiet --bg solid --bg-color F2F2F2
 
 echo "== low key lighting =="
 "$SBP" render "$SET" --out "$OUT/plank_flooring_04_lowkey.png" \
-    --width 512 --height 512 --spp 16 --quiet --bg gradient --floor \
+    --width 512 --height 512 --spp 16 --quiet --bg solid \
     --key-intensity 0.15 --fill-intensity 0.05 --env-intensity 0.15 --exposure 1.2
 
 echo "== hard side light, tiling 1 =="
 "$SBP" render "$SET" --out "$OUT/plank_flooring_04_hardlight.png" \
-    --width 512 --height 512 --spp 16 --quiet --bg gradient --floor \
+    --width 512 --height 512 --spp 16 --quiet --bg solid \
     --key-azimuth 120 --key-elevation 12 --key-intensity 4.5 \
     --fill-intensity 0.05 --env-intensity 0.25 --tiling 1
 

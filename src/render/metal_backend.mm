@@ -525,7 +525,6 @@ private:
         p.key_intensity = settings.lighting.key_intensity;
         p.fill_intensity = settings.lighting.fill_intensity;
         p.env_intensity = settings.lighting.env_intensity;
-        p.floor_y = -1.0f;
         p.env_mode = env_.valid ? 1 : 0;
         p.env_levels = static_cast<int>(env_.levels.size());
         p.env_lod_scale = env_.max_lod();
@@ -550,7 +549,6 @@ private:
         p.grid = grid;
         p.tonemap = static_cast<int>(settings.tonemap);
         p.background = static_cast<int>(settings.background);
-        p.floor_on = settings.lighting.ground_plane ? 1 : 0;
         p.spec_gloss = textures_.spec_glossiness ? 1 : 0;
     }
 

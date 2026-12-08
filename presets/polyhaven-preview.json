@@ -46,8 +46,7 @@
       ],
       "rim_intensity": 0.4,
       "ambient": 0.35,
-      "env_intensity": 0.0,
-      "ground_plane": false
+      "env_intensity": 0.0
     }
   }
 }

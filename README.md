@@ -7,9 +7,9 @@
 
 C++23 实现，产物是**单文件可执行体**：无安装器、无额外运行时、拷贝即用（详见 [ADR 0003](docs/adr/0003-lightweight-artifact.md)）。
 
-| CLI 输出：纯色背景 | CLI 输出：影棚地面 |
+| CLI 输出：透明底 | CLI 输出：纯色背景 |
 |---|---|
-| ![纯色背景](docs/images/plank_flooring_04_preview.png) | ![影棚](docs/images/plank_flooring_04_studio.png) |
+| ![透明底](docs/images/plank_flooring_04_transparent.png) | ![纯色背景](docs/images/plank_flooring_04_preview.png) |
 
 图形编辑器（`sbp-gui`，拖动即时预览，松手 0.3 s 出全质量图；默认用随包的 studio HDRI 打光，浅色/深色跟随系统）：
 
@@ -182,9 +182,9 @@ Samples/plank_flooring_04 示例素材
 | 面板 | 内容 |
 |------|------|
 | 材质套图 | 目录输入、扫描、浏览、套图下拉、绑定明细（角色 / 文件 / 打包通道） |
-| 灯光 | 主光方位、仰角、强度、尺寸、颜色；补光强度与颜色；轮廓光；平坦环境；影棚地面 |
+| 灯光 | 主光方位、仰角、强度、尺寸、颜色；补光强度与颜色；轮廓光；平坦环境 |
 | 环境 | 等距柱状 HDR/EXR 贴图、强度、绕 Y 旋转（留空 = 解析式影棚） |
-| 背景与相机 | 透明/渐变/纯色、背景色、曝光、色调映射、相机方位/俯仰/距离/视野 |
+| 背景与相机 | 透明/纯色、背景色、曝光、色调映射、相机方位/俯仰/距离/视野 |
 | 材质响应 | UV 平铺、法线强度、置换强度 |
 | 预设（外观） | 三处来源的预设下拉、保存 / 应用 / 删除 / 导入 / 导出、同目录 `preset.json` 自动套用 |
 | 输出与后端 | 宽、高、采样、Metal/CPU、导出 PNG / EXR |
@@ -228,17 +228,14 @@ sbp version             # 版本与构建信息
 `sbp --help` 有完整参数表。最常用的几组：
 
 ```bash
-# 默认：透明底（alpha，无地面），可直接叠到任意底图
+# 默认：透明底（alpha），可直接叠到任意底图
 sbp render examples/plank_flooring_04 --out renders/a.png --width 512 --spp 16
 
-# 目录/缩略图风格：纯色背景、无地面
+# 目录/缩略图风格：纯色背景
 sbp render examples/plank_flooring_04 --out renders/b.png --bg solid
 
-# 影棚风格：渐变背景 + 地面接触阴影
-sbp render examples/plank_flooring_04 --out renders/c.png --bg gradient --floor
-
 # 指定背景色（按 sRGB 十六进制精确输出，不受曝光影响）
-sbp render examples/plank_flooring_04 --out renders/d.png --bg-color F2F2F2
+sbp render examples/plank_flooring_04 --out renders/d.png --bg solid --bg-color F2F2F2
 
 # 用等距柱状 HDR 环境（仓库自带一张 CC0 影棚图）
 sbp render examples/plank_flooring_04 --out renders/e.png \
@@ -260,7 +257,7 @@ sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json --out 
 
 - **`--spp` 是目标值，实际按网格量化**：1/4/9/16/25/36/49/64，`--json` 里的 `stats.samples` 是真实值（`--spp 8` 实际 9 次）。
 - **`cpu_ms + gpu_ms` 是墙钟总量**（含解码与上传），要看 GPU 计算时间请读 `stats.gpu_ms`。
-- **地面默认关闭**：纯色/透明才是默认产物风格；`--floor` 显式开启（成本约 3 倍）。
+- **背景只有透明与纯色两种**：默认透明底（带 alpha），`--bg solid` 才烘焙背景色；两种都给不了影子，材质球是独立的产品照。
 - **扫描深度默认 3 层**：`vendor/category/material/textures/` 这种四层库结构会漏掉最深一层，
   报告里会有 `depth-truncated` 警告；`--max-depth 6` 一类的值可以放开。深度不够时**不会静默丢数据**。
 - **分辨率后缀大小写不敏感**：`_4K` 与 `_4k` 等价，`-2K` 也一样；不要因为大小写不同就以为是两套命名。

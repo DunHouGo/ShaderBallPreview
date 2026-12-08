@@ -142,7 +142,6 @@ int main() {
     settings.width = 64;
     settings.height = 64;
     settings.spp = 8;
-    settings.lighting.ground_plane = false;
 
     sbp::BackendSelection cpu_selection;
     cpu_selection.preference = {"cpu"};
@@ -185,22 +184,28 @@ int main() {
             check(psnr >= 45.0, buffer);
         }
 
-        // Floor: the studio floor projects the material with u ~ x*tiling^2, so
-        // neighbouring pixels land many texels apart and any sub-pixel
-        // difference show up as noise. 28 dB still catches real divergence in
-        // the floor shading (contact shadow, horizon fade, lighting).
-        sbp::RenderSettings floor_settings = settings;
-        floor_settings.lighting.ground_plane = true;
-        auto floor_gpu = gpu.value()->render(floor_settings);
-        auto floor_cpu = cpu.value()->render(floor_settings);
-        check(floor_gpu.ok() && floor_cpu.ok(), "both backends render the floor");
-        if (floor_gpu.ok() && floor_cpu.ok()) {
-            const double psnr = rgb_psnr(floor_cpu.value().image.pixels,
-                                         floor_gpu.value().image.pixels);
-            char buffer[128];
-            std::snprintf(buffer, sizeof(buffer), "%s floor matches CPU (PSNR %.1f dB >= 28)",
-                          kGpuLabel, psnr);
-            check(psnr >= 28.0, buffer);
+        // Solid background: exercises the display-space composition path that
+        // the transparent default skips (the colour is baked in, alpha forced
+        // to opaque). The corner pixel never sees the sphere, so it must equal
+        // the background bytes exactly on both backends.
+        sbp::RenderSettings solid_settings = settings;
+        solid_settings.background = sbp::BgMode::Solid;
+        solid_settings.bg_color[0] = 0.09f;
+        solid_settings.bg_color[1] = 0.098f;
+        solid_settings.bg_color[2] = 0.112f;
+        auto solid_gpu = gpu.value()->render(solid_settings);
+        auto solid_cpu = cpu.value()->render(solid_settings);
+        check(solid_gpu.ok() && solid_cpu.ok(), "both backends render a solid background");
+        if (solid_gpu.ok() && solid_cpu.ok()) {
+            const double psnr = rgb_psnr(solid_cpu.value().image.pixels,
+                                         solid_gpu.value().image.pixels);
+            char buffer[160];
+            std::snprintf(buffer, sizeof(buffer),
+                          "%s solid background matches CPU (PSNR %.1f dB >= 45)", kGpuLabel,
+                          psnr);
+            check(psnr >= 45.0, buffer);
+            check(solid_gpu.value().image.pixels[3] == 255,
+                  "solid background forces an opaque alpha");
         }
     }
 

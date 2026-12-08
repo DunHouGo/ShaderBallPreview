@@ -165,9 +165,8 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 | `--tiling <f>` | 2.0 | UV 在球面上的重复次数 |
 | `--normal-strength <f>` | 1.0 | 法线图强度，0 关闭 |
 | `--height-strength <f>` | 0.35 | 置换图转凹凸的强度；与法线图**叠加**而非替代（0 关闭） |
-| `--bg solid｜transparent｜gradient` | transparent | 背景模式；默认输出透明底（alpha） |
+| `--bg transparent｜solid` | transparent | 背景模式；默认输出透明底（alpha） |
 | `--bg-color <hex>` | 17191D | 纯色背景，按 **sRGB 十六进制**精确输出 |
-| `--floor` / `--no-floor` | 关 | 影棚地面与接触阴影；`transparent` 下必须显式 `--floor` 才开启 |
 
 ### 相机
 
@@ -184,13 +183,11 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 
 | 模式 | 输出 |
 |------|------|
-| `solid` | 每个背景像素等于 `--bg-color` 的十六进制值（如 `F2F2F2` → 242,242,242），`--exposure` 不影响背景 |
 | `transparent` | 背景像素 `RGBA = (0,0,0,0)`，球体边缘按覆盖率合成 alpha，可直接合成到任意底图 |
-| `gradient` | 竖直渐变（显示空间取值），配合 `--floor` 得到影棚观感 |
+| `solid` | 每个背景像素等于 `--bg-color` 的十六进制值（如 `F2F2F2` → 242,242,242），`--exposure` 不影响背景 |
 
-地面在所有背景下默认关闭（`--floor` 显式开启），其远端淡出目标就是背景色，因此在
-`solid`/`gradient` 下不会出现地平线接缝；在 `transparent` 下尤其建议保持关闭——否则地面会变成
-覆盖下半屏的不透明薄片。
+不存在"带地面"的第三模式：渲染器只产出独立产品照（球体 + 背景），没有地板、接触阴影或远景
+淡出。需要环境感请在**灯光/环境**上做（`--envmap` + `--rim-intensity`），而不是加地面。
 
 ### 后端
 
@@ -210,13 +207,15 @@ SBP_DISABLE_GPU=1 sbp render examples/plank_flooring_04 --out /tmp/cpu.png --jso
 macOS 默认走 **Metal 计算后端**：无窗口、无交换链，统一内存直接回读；MSL 在启动时编译并缓存 pipeline。
 CPU 后端保留为参考实现与降级路径，两者共用同一套槽位解析与着色语义。
 
-实测（Apple M4，`examples/plank_flooring_04`，`--json` 的 `stats.gpu_ms` 中位数，6 次）：
+实测（Apple M4 走 Metal；Windows RTX 4080 走 Direct3D 12。`examples/plank_flooring_04`，
+`--json` 的 `stats.gpu_ms` 中位数，6 次）：
 
 | 场景 | Metal | CPU |
 |------|-------|-----|
 | 512² @16spp，纯色背景（默认） | **7.8 ms** | 29 ms（墙钟，含贴图解码） |
 | 512² @64spp | **17.9 ms**（M2 预算 120 ms） | — |
 | 1024² @32spp | **19.1 ms** | — |
+| Windows RTX 4080，512² @16spp（Direct3D 12） | **5.0 ms** | 47 ms |
 | 进程冷启动（含着色器编译） | 0.18 s | — |
 | 批量 1000 套 @512²/16spp，4 worker | 10.4 s（96 图/s） | — |
 
@@ -230,10 +229,10 @@ CPU 后端保留为参考实现与降级路径，两者共用同一套槽位解�
 | 纹理改用 `RGBA16Float`（半精度） | 纹理带宽减半，24–33 → 17–27 ms |
 | 打包图复用一次采样（roughness/metallic 同源） | 每采样少一次双线性取样 |
 | 背景快速路径（中心光线判定无交点即跳过整个采样循环） | 纯色背景 17 → 5.8 ms |
-| 地面默认关闭（`--floor` 显式开启） | 目录缩略图场景不再为地面付 3 倍成本 |
+
 | 进程内共享 `MTLLibrary` / pipeline | 批量多 worker 只编译一次着色器 |
 
-批量场景下每个 worker 各持一个后端实例；单套 ~175–200 ms（含地面）中，贴图解码（EXR/JPEG）与上传占主要部分。
+批量场景下每个 worker 各持一个后端实例；单套 ~60–90 ms 中，贴图解码（EXR/JPEG）与上传占主要部分。
 
 CPU 与 Metal 的画面一致性：512² 全图 PSNR 67 dB，测试内 96² PSNR 58.7 dB；同输入多次渲染字节一致。
 
@@ -305,7 +304,7 @@ out/build/macos-release/bin/sbp-gui --library libs/ --backend cpu
 | 状态行 | 后端、图像尺寸、**实际**采样数、单帧耗时；降级时显示原因 |
 
 面板分区：**材质套图**（目录、扫描、浏览、套图下拉、绑定明细）、**灯光**（主光方位/仰角/强度/尺寸/颜色、
-补光、轮廓、平坦环境、影棚地面）、**环境**（贴图下拉、强度、旋转）、**背景与相机**（模式、背景色、
+补光、轮廓、平坦环境）、**环境**（贴图下拉、强度、旋转）、**背景与相机**（模式、背景色、
 曝光、色调映射、相机方位/俯仰/距离/视野）、**材质响应**（平铺、法线强度、置换强度）、
 **预设**、**输出与后端**（宽、高、采样、Metal/CPU、导出 PNG/EXR）。
 
@@ -367,7 +366,7 @@ out/build/macos-release/bin/sbp-gui --library libs/ --backend cpu
     "settings_version": 1,
     "width": 768, "height": 768, "spp": 16,
     "tonemap": "aces", "exposure": 0.1, "tiling": 2.0,
-    "background": "gradient",
+    "background": "solid",
     "lighting": { "key_azimuth_deg": -60, "key_intensity": 2.2, "key_size_deg": 7 },
     "camera": { "pitch_deg": 8, "fov_y_deg": 32 }
   }

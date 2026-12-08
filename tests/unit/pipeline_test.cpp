@@ -156,7 +156,6 @@ int main() {
         settings.width = 64;
         settings.height = 64;
         settings.spp = 4;
-        settings.lighting.ground_plane = false;
 
         auto prepared = backend.value()->prepare(set, settings);
         check(prepared.ok(), "material prepares on the CPU backend");
@@ -203,7 +202,6 @@ int main() {
             settings.width = 48;
             settings.height = 48;
             settings.spp = 1;
-            settings.lighting.ground_plane = false;
             settings.background = sbp::BgMode::Solid;
             settings.bg_color[0] = 0.09f;
             settings.bg_color[1] = 0.098f;
@@ -244,7 +242,6 @@ int main() {
         settings.width = 96;
         settings.height = 96;
         settings.spp = 16;
-        settings.lighting.ground_plane = false;
 
         sbp::BackendSelection cpu_selection;
         cpu_selection.preference = {"cpu"};
@@ -284,29 +281,43 @@ int main() {
                 check(psnr >= 40.0, buffer);
             }
 
-            // Floor parity: the studio floor projects the material textures with
-            // u ~ (x*tiling^2), which is severely texture-aliased at this scale.
-            // Sub-texel float differences between the samplers then pick
-            // chaotically different texels, so PSNR there is capped far below
-            // the ball's. 28 dB still catches real divergence in the floor
-            // shading itself (contact shadow, horizon fade, floor light).
-            sbp::RenderSettings floor_settings = settings;
-            floor_settings.lighting.ground_plane = true;
-            auto floor_cpu = cpu_backend.value()->render(floor_settings);
-            auto floor_gpu = gpu_backend.value()->render(floor_settings);
-            check(floor_cpu.ok() && floor_gpu.ok(),
-                  std::string("CPU and ") + kGpuLabel + " both render with the floor");
-            if (floor_cpu.ok() && floor_gpu.ok()) {
-                const double psnr = rgb_psnr(floor_cpu.value().image.pixels,
-                                             floor_gpu.value().image.pixels);
-                char buffer[96];
+            // Background composition parity: solid mode bakes the colour into
+            // every backdrop pixel and forces alpha to opaque, while the
+            // transparent default keeps the coverage alpha. Both paths run in
+            // display space after tonemapping, so they must agree per pixel.
+            sbp::RenderSettings solid_settings = settings;
+            solid_settings.background = sbp::BgMode::Solid;
+            solid_settings.bg_color[0] = 0.09f;
+            solid_settings.bg_color[1] = 0.098f;
+            solid_settings.bg_color[2] = 0.112f;
+            auto solid_cpu = cpu_backend.value()->render(solid_settings);
+            auto solid_gpu = gpu_backend.value()->render(solid_settings);
+            check(solid_cpu.ok() && solid_gpu.ok(),
+                  std::string("CPU and ") + kGpuLabel + " both render a solid background");
+            if (solid_cpu.ok() && solid_gpu.ok()) {
+                const double psnr = rgb_psnr(solid_cpu.value().image.pixels,
+                                             solid_gpu.value().image.pixels);
+                char buffer[112];
                 std::snprintf(buffer, sizeof(buffer),
-                              "%s floor matches CPU (PSNR %.1f dB >= 28)", kGpuLabel, psnr);
-                check(psnr >= 28.0, buffer);
+                              "%s solid background matches CPU (PSNR %.1f dB >= 40)", kGpuLabel,
+                              psnr);
+                check(psnr >= 40.0, buffer);
+                const auto& px = solid_gpu.value().image.pixels;
+                check(px[3] == 255, std::string(kGpuLabel) + " solid backdrop is opaque");
             }
-            auto again = gpu_backend.value()->render(floor_settings);
-            check(again.ok() && floor_gpu.ok() &&
-                      again.value().image.pixels == floor_gpu.value().image.pixels,
+
+            // Transparent backdrop must carry alpha 0 at the corner (the sphere
+            // projects nowhere near it) on both backends.
+            if (gpu_image.ok() && cpu_image.ok()) {
+                check(gpu_image.value().image.pixels[3] == 0 &&
+                          cpu_image.value().image.pixels[3] == 0,
+                      std::string("both backends keep a zero-alpha corner in ") +
+                          "transparent mode");
+            }
+
+            auto again = gpu_backend.value()->render(settings);
+            check(again.ok() && gpu_image.ok() &&
+                      again.value().image.pixels == gpu_image.value().image.pixels,
                   std::string(kGpuLabel) + " renders are bit-exact across runs");
 
             // ---- equirect environment parity (when the sample map is present)
@@ -357,7 +368,6 @@ int main() {
         settings.width = 96;
         settings.height = 96;
         settings.spp = 4;
-        settings.lighting.ground_plane = true;
 
         for (const std::string name : {"cpu", kGpuBackend}) {
             if (name != "cpu" && sbp::available_backends().size() < 2) {
@@ -416,7 +426,6 @@ int main() {
             settings.width = 128;
             settings.height = 128;
             settings.spp = 8;
-            settings.lighting.ground_plane = false;
             settings.background = sbp::BgMode::Solid;
 
             sbp::BackendSelection selection;

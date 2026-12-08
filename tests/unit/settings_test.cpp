@@ -39,7 +39,7 @@ int main() {
     source.tiling = 3.5f;
     source.normal_strength = 1.4f;
     source.height_strength = 0.6f;
-    source.background = sbp::BgMode::Gradient;
+    source.background = sbp::BgMode::Solid;
     source.bg_color[0] = 0.11f;
     source.bg_color[1] = 0.12f;
     source.bg_color[2] = 0.13f;
@@ -63,7 +63,6 @@ int main() {
     source.lighting.fill_color[2] = 0.95f;
     source.lighting.rim_intensity = 1.9f;
     source.lighting.ambient = 0.08f;
-    source.lighting.ground_plane = true;
 
     const std::string text = sbp::settings_to_json(source);
     auto parsed = sbp::settings_from_json(text);
@@ -89,7 +88,6 @@ int main() {
         check(nearly(back.lighting.key_color[1], source.lighting.key_color[1]) &&
                   nearly(back.lighting.fill_color[2], source.lighting.fill_color[2]),
               "light tints survive");
-        check(back.lighting.ground_plane, "ground plane flag survives");
         check(nearly(back.camera.pitch_deg, source.camera.pitch_deg) &&
                   nearly(back.camera.distance_scale, source.camera.distance_scale),
               "camera values survive");

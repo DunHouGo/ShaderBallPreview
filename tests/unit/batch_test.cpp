@@ -68,7 +68,6 @@ int main() {
     spec.settings.width = 64;
     spec.settings.height = 64;
     spec.settings.spp = 2;
-    spec.settings.lighting.ground_plane = false;
     spec.output_dir = (work / "out").string();
     spec.workers = 4;
     spec.backend.preference = {"cpu"};

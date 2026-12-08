@@ -31,7 +31,6 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kSphereRadius = 1.0f;
-constexpr float kFloorY = -1.0f;
 
 // ----------------------------------------------------------------------------- math
 
@@ -151,7 +150,6 @@ struct Surface {
     Vec3 b;
     float u = 0.0f;
     float v = 0.0f;
-    bool is_floor = false;
 };
 
 inline float distribution_ggx(float ndoth, float alpha) {
@@ -290,78 +288,47 @@ public:
         const float exposure = std::pow(2.0f, settings.exposure);
 
         const MaterialTextures& mat = textures_;
-        const bool floor_on = settings.lighting.ground_plane;
 
         // Backdrop in *display* space (sRGB, 0..1). It bypasses exposure and
         // tonemapping: a solid colour must come out as the exact colour asked for.
-        auto backdrop = [&](const Vec3& d) -> Vec3 {
-            if (settings.background == BgMode::Solid) {
-                return Vec3(settings.bg_color[0], settings.bg_color[1], settings.bg_color[2]);
-            }
-            const float t = smoothstepf(-0.6f, 0.8f, d.y);
-            return mixv(Vec3(0.043f, 0.047f, 0.055f), Vec3(0.165f, 0.180f, 0.212f), t);
-        };
+        const Vec3 bg_display(settings.bg_color[0], settings.bg_color[1], settings.bg_color[2]);
 
         auto encode_srgb = [](float x) {
             const float v = clampf(x, 0.0f, 1.0f);
             return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
         };
 
-        // Radiance for one ray.
-        auto trace = [&](const Vec3& origin, const Vec3& dir, float* out_alpha,
-                        float* out_fade) -> Vec3 {
+        // Radiance for one ray. A miss returns black with alpha 0, which lets the
+        // caller composite the pixel against the backdrop.
+        auto trace = [&](const Vec3& origin, const Vec3& dir, float* out_alpha) -> Vec3 {
             *out_alpha = 0.0f;
-            *out_fade = 0.0f;
 
+            const float b = dot(origin, dir);
+            const float c = dot(origin, origin) - kSphereRadius * kSphereRadius;
+            const float disc = b * b - c;
             float t_sphere = -1.0f;
-            {
-                const float b = dot(origin, dir);
-                const float c = dot(origin, origin) - kSphereRadius * kSphereRadius;
-                const float disc = b * b - c;
-                if (disc > 0.0f) {
-                    const float sqrt_disc = std::sqrt(disc);
-                    const float t0 = -b - sqrt_disc;
-                    const float t1 = -b + sqrt_disc;
-                    t_sphere = t0 > 1e-4f ? t0 : (t1 > 1e-4f ? t1 : -1.0f);
-                }
+            if (disc > 0.0f) {
+                const float sqrt_disc = std::sqrt(disc);
+                const float t0 = -b - sqrt_disc;
+                const float t1 = -b + sqrt_disc;
+                t_sphere = t0 > 1e-4f ? t0 : (t1 > 1e-4f ? t1 : -1.0f);
             }
-
-            float t_floor = -1.0f;
-            if (floor_on && dir.y < -1e-4f) {
-                const float t = (kFloorY - origin.y) / dir.y;
-                if (t > 1e-4f) t_floor = t;
-            }
-
-            if (t_sphere < 0.0f && t_floor < 0.0f) {
-                *out_alpha = 0.0f;   // composited against the backdrop later
+            if (t_sphere < 0.0f) {
                 return Vec3(0.0f);
             }
 
-            const bool hit_floor = t_floor > 0.0f && (t_sphere < 0.0f || t_floor < t_sphere);
-            const float t_hit = hit_floor ? t_floor : t_sphere;
-            const Vec3 p = origin + dir * t_hit;
+            const Vec3 p = origin + dir * t_sphere;
 
             Surface surface;
             surface.p = p;
-            surface.is_floor = hit_floor;
-            Vec3 n;
-            if (hit_floor) {
-                n = Vec3(0.0f, 1.0f, 0.0f);
-                surface.u = p.x * tiling * 0.5f + 0.5f;
-                surface.v = p.z * tiling * 0.5f + 0.5f;
-            } else {
-                n = normalize(p);
-                const float phi = std::atan2(n.z, n.x);
-                const float theta = std::acos(clampf(n.y, -1.0f, 1.0f));
-                surface.u = 0.5f + phi / (2.0f * kPi);
-                surface.v = theta / kPi;
-            }
+            const Vec3 n = normalize(p);
+            const float phi = std::atan2(n.z, n.x);
+            const float theta = std::acos(clampf(n.y, -1.0f, 1.0f));
+            surface.u = 0.5f + phi / (2.0f * kPi);
+            surface.v = theta / kPi;
             surface.n = n;
-            {
-                const float phi = std::atan2(n.z, n.x);
-                surface.t = normalize(Vec3(-std::sin(phi), 0.0f, std::cos(phi)));
-                surface.b = normalize(cross(surface.t, n));
-            }
+            surface.t = normalize(Vec3(-std::sin(phi), 0.0f, std::cos(phi)));
+            surface.b = normalize(cross(surface.t, n));
 
             const float u = surface.u * tiling;
             const float v = surface.v * tiling;
@@ -377,20 +344,15 @@ public:
             }
             roughness = clampf(roughness, 0.045f, 1.0f);
             metallic = clampf(metallic, 0.0f, 1.0f);
-            if (hit_floor) {
-                // The backdrop must not mirror the studio at grazing angles.
-                roughness = std::max(roughness, 0.85f);
-                metallic = 0.0f;
-            }
             float ao = slot_scalar(mat.ao, u, v, 1.0f);
 
             // Shading normal: normal map first, then displacement bump.
             Vec3 n_shade = n;
             if (mat.normal.valid() && settings.normal_strength > 0.0f) {
-                float c[4];
-                mat.normal.tex->sample(u, v, c);
-                float nx = c[0] * 2.0f - 1.0f;
-                float ny = c[1] * 2.0f - 1.0f;
+                float nc[4];
+                mat.normal.tex->sample(u, v, nc);
+                float nx = nc[0] * 2.0f - 1.0f;
+                float ny = nc[1] * 2.0f - 1.0f;
                 if (mat.normal.flip_green) ny = -ny;
                 const float nz = std::sqrt(std::max(0.0f, 1.0f - nx * nx - ny * ny));
                 nx *= settings.normal_strength;
@@ -419,30 +381,16 @@ public:
 
             Vec3 color(0.0f);
 
-            // Key light, with an analytic sphere shadow.
+            // Key light. The only geometry is a convex sphere, so nothing ever
+            // shadows the key: the old analytic penumbra term was entirely for
+            // the ground plane and went with it.
             {
-                const Vec3 l = rig.key_dir;
-                float shadow = 1.0f;
-                const float b = dot(p, l);
-                const float c = dot(p, p) - kSphereRadius * kSphereRadius;
-                const float disc = b * b - c;
-                if (!hit_floor && disc > 0.0f) {
-                    shadow = 1.0f;
-                } else if (disc > 0.0f) {
-                    const float t0 = -b - std::sqrt(disc);
-                    if (t0 > 1e-4f) {
-                        const Vec3 closest = p + l * b;
-                        const float d = length(closest);
-                        shadow = smoothstepf(1.0f - 0.04f - key_size * 0.5f,
-                                             1.0f + 0.16f + key_size * 1.5f, d);
-                    }
-                }
-                    // A finite key size widens the highlight and the shadow penumbra
-                // without integrating over the source's solid angle.
+                // A finite key size widens the highlight without integrating
+                // over the source's solid angle.
                 const float rough_direct =
                     std::sqrt(roughness * roughness + key_size * key_size * 0.25f);
-                color += shade_direct(n_shade, view, l, key_radiance, diffuse, f0, rough_direct) *
-                         shadow;
+                color += shade_direct(n_shade, view, rig.key_dir, key_radiance, diffuse, f0,
+                                      rough_direct);
             }
             // Fill light, no shadow term (soft studio bounce).
             {
@@ -491,15 +439,6 @@ public:
                 color += env_diffuse + env_spec;
             }
 
-            // Floor reads as a dim backdrop: it must not compete with the asset.
-            if (hit_floor) {
-                color = color * 0.50f;
-                const float radial = std::sqrt(p.x * p.x + p.z * p.z);
-                const float contact = mixf(0.35f, 1.0f, smoothstepf(1.02f, 2.4f, radial));
-                color = color * contact;
-                *out_fade = smoothstepf(2.2f, 6.0f, radial);
-            }
-
             if (mat.emissive.valid()) {
                 color += slot_rgb(mat.emissive, u, v, Vec3(0.0f));
             }
@@ -512,8 +451,8 @@ public:
         /// Tone-map + encode a linear radiance sum, then composite over the
         /// display-space backdrop. Hits are averaged over their own sample count
         /// so silhouette edges anti-alias correctly against the backdrop.
-        auto resolve = [&](const Vec3& radiance_sum, float alpha_sum, float fade_sum, float inv,
-                           const Vec3& bg_display, unsigned char* out) {
+        auto resolve = [&](const Vec3& radiance_sum, float alpha_sum, float inv,
+                           unsigned char* out) {
             const float alpha = clampf(alpha_sum * inv, 0.0f, 1.0f);
             Vec3 display(0.0f);
             if (alpha > 1e-4f) {
@@ -548,10 +487,6 @@ public:
                 display = Vec3(encode_srgb(c.x), encode_srgb(c.y), encode_srgb(c.z));
             }
 
-            // Floor fades into the backdrop after tonemapping to avoid a seam.
-            const float fade = clampf(fade_sum * inv, 0.0f, 1.0f);
-            if (fade > 0.0f) display = mixv(display, bg_display, fade);
-
             // Transparent output keeps straight alpha; opaque output is composited.
             if (settings.background != BgMode::Transparent) {
                 display = mixv(bg_display, display, alpha);
@@ -576,8 +511,8 @@ public:
                 const std::uint32_t y = next_row.fetch_add(1);
                 if (y >= height) break;
                 for (std::uint32_t x = 0; x < width; ++x) {
-                    // Fast path: centre ray clears the silhouette and the floor
-                    // horizon -> nothing can be hit, skip every sample.
+                    // Fast path: a centre ray that clears the silhouette cannot hit
+                    // anything, so every sample of this pixel is a miss.
                     {
                         const float cx =
                             (static_cast<float>(x) + 0.5f) / static_cast<float>(width) * 2.0f - 1.0f;
@@ -586,21 +521,19 @@ public:
                         const Vec3 centre_dir = normalize(forward + right * (cx * aspect * tan_half) +
                                                           up * (cy * tan_half));
                         const float axis_distance = length(cross(eye, centre_dir));
-                        const bool above_horizon = centre_dir.y >= 0.0f;
-                        if (axis_distance > 1.02f && (!floor_on || above_horizon)) {
+                        if (axis_distance > 1.02f) {
                             unsigned char* out_px =
                                 image.pixels.data() +
                                 (static_cast<std::size_t>(y) * width + x) * 4u;
                             if (settings.background == BgMode::Transparent) {
                                 out_px[0] = out_px[1] = out_px[2] = out_px[3] = 0;
                             } else {
-                                const Vec3 bg = backdrop(centre_dir);
                                 out_px[0] = static_cast<unsigned char>(
-                                    clampf(bg.x, 0.0f, 1.0f) * 255.0f + 0.5f);
+                                    clampf(bg_display.x, 0.0f, 1.0f) * 255.0f + 0.5f);
                                 out_px[1] = static_cast<unsigned char>(
-                                    clampf(bg.y, 0.0f, 1.0f) * 255.0f + 0.5f);
+                                    clampf(bg_display.y, 0.0f, 1.0f) * 255.0f + 0.5f);
                                 out_px[2] = static_cast<unsigned char>(
-                                    clampf(bg.z, 0.0f, 1.0f) * 255.0f + 0.5f);
+                                    clampf(bg_display.z, 0.0f, 1.0f) * 255.0f + 0.5f);
                                 out_px[3] = 255;
                             }
                             continue;
@@ -609,7 +542,6 @@ public:
 
                     Vec3 accum(0.0f);
                     float alpha_sum = 0.0f;
-                    float fade_sum = 0.0f;
                     for (int sy = 0; sy < grid; ++sy) {
                         for (int sx = 0; sx < grid; ++sx) {
                             const int sx_seed = static_cast<int>(x) * 131 + sx;
@@ -629,23 +561,14 @@ public:
                             const Vec3 dir = normalize(forward + right * (ndc_x * tan_half) +
                                                        up * (ndc_y * tan_half));
                             float a = 0.0f;
-                            float fade = 0.0f;
-                            accum += trace(eye, dir, &a, &fade);
+                            accum += trace(eye, dir, &a);
                             alpha_sum += a;
-                            fade_sum += fade;
                         }
                     }
                     const float inv = 1.0f / static_cast<float>(grid * grid);
                     const std::size_t idx =
                         (static_cast<std::size_t>(y) * width + x) * 4u;
-                    const float cx =
-                        (static_cast<float>(x) + 0.5f) / static_cast<float>(width) * 2.0f - 1.0f;
-                    const float cy =
-                        1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(height) * 2.0f;
-                    const Vec3 pixel_dir = normalize(forward + right * (cx * aspect * tan_half) +
-                                                     up * (cy * tan_half));
-                    resolve(accum, alpha_sum, fade_sum, inv, backdrop(pixel_dir),
-                            image.pixels.data() + idx);
+                    resolve(accum, alpha_sum, inv, image.pixels.data() + idx);
                 }
             }
         };

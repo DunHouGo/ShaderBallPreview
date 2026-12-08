@@ -9,7 +9,7 @@
 // port of src/render/cpu_backend.cpp, which is the PSNR reference.
 //
 // Everything a render needs lives in three places:
-//   * a 336-byte parameter block (shaders/metal/pbr_params.h) uploaded into a
+//   * a 328-byte parameter block (shaders/metal/pbr_params.h) uploaded into a
 //     persistent buffer each frame and bound as a structured buffer (a constant
 //     buffer would repack its scalar arrays to 16-byte strides);
 //   * eight material textures plus the environment chain and its irradiance
@@ -78,13 +78,12 @@ constexpr std::uint32_t kThreadsX = 8;
 constexpr std::uint32_t kThreadsY = 8;
 constexpr std::uint32_t kParamBufferBytes = 512;       // >= sizeof(SbpPbrParams)
 constexpr std::uint32_t kMaxDimension = 8192;
-constexpr float kFloorY = -1.0f;                       // mirrors cpu_backend.cpp
 
 /// Same proof as the C++ side: the struct is all 4-byte scalars and scalar
-/// arrays, so the sum of the field sizes is 336 and any HLSL padding would show
+/// arrays, so the sum of the field sizes is 328 and any HLSL padding would show
 /// up as a reflected cbuffer size larger than this. create_pipeline_state()
 /// verifies that at runtime through shader reflection.
-static_assert(sizeof(SbpPbrParams) == 336, "parameter block must stay 336 bytes");
+static_assert(sizeof(SbpPbrParams) == 328, "parameter block must stay 328 bytes");
 
 std::string hr_text(HRESULT hr) {
     char* buffer = nullptr;
@@ -252,7 +251,7 @@ Result<ComPtr<ID3D12RootSignature>> create_root_signature(ID3D12Device* device) 
 
     // The parameter block is a structured buffer, not a constant buffer: cbuffer
     // arrays of scalars stride a whole 16-byte register, which would break the
-    // shared 336-byte layout that Metal and the host also use.
+    // shared 328-byte layout that Metal and the host also use.
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;   // t12: SbpPbrParams
     params[1].Descriptor.ShaderRegister = 12;
     params[1].Descriptor.RegisterSpace = 0;
@@ -351,7 +350,7 @@ Result<ComPtr<ID3D12PipelineState>> create_pipeline_state(ID3D12Device* device,
 
     // The parameter block travels as a structured buffer, whose element layout is
     // plain C (no constant-buffer register packing), so the shared header's
-    // 336 bytes apply unchanged. Reflection only confirms the shader declares it
+    // 328 bytes apply unchanged. Reflection only confirms the shader declares it
     // where the root signature expects it; the CPU parity test is what proves the
     // bytes really line up.
     ComPtr<ID3D12ShaderReflection> reflection;
@@ -359,7 +358,7 @@ Result<ComPtr<ID3D12PipelineState>> create_pipeline_state(ID3D12Device* device,
                             IID_PPV_ARGS(&reflection)))) {
         return gpu_error("shader reflection failed", "d3d12");
     }
-    static_assert(sizeof(SbpPbrParams) == 336, "the shared parameter block must stay 336 bytes");
+    static_assert(sizeof(SbpPbrParams) == 328, "the shared parameter block must stay 328 bytes");
     // Only the register is checked: fxc reports a structured buffer of a struct
     // element with an unstable D3D_SRV_DIMENSION value, so the dimension is not a
     // trustworthy gate, and the CPU parity test proves the bytes actually line up.
@@ -1089,7 +1088,6 @@ private:
         params_.key_intensity = settings.lighting.key_intensity;
         params_.fill_intensity = settings.lighting.fill_intensity;
         params_.env_intensity = settings.lighting.env_intensity;
-        params_.floor_y = kFloorY;
         params_.height_texel_w = slot_views_[2] != nullptr
                                      ? 1.0f / static_cast<float>(slot_views_[2]->width)
                                      : 0.0f;
@@ -1102,7 +1100,6 @@ private:
         params_.grid = grid;
         params_.tonemap = static_cast<int>(settings.tonemap);
         params_.background = static_cast<int>(settings.background);
-        params_.floor_on = settings.lighting.ground_plane ? 1 : 0;
         params_.spec_gloss = textures_.spec_glossiness ? 1 : 0;
         params_.share_arm = (textures_.roughness.valid() && textures_.metallic.valid() &&
                              textures_.roughness.tex == textures_.metallic.tex)

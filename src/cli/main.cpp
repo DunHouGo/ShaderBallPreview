@@ -81,9 +81,8 @@ void print_usage() {
         "  --tiling <f>          UV repeats across the ball       (default 3)\n"
         "  --exposure <stops>    Exposure in stops                (default 1.4)\n"
         "  --tonemap <name>      aces|agx|reinhard|linear         (default agx)\n"
-        "  --bg <mode>           solid|transparent|gradient      (default transparent)\n"
+        "  --bg <mode>           transparent|solid                 (default transparent)\n"
         "  --bg-color <hex>      Backdrop colour for solid mode   (default 181818)\n"
-        "  --floor / --no-floor  Force the ground plane on / off  (transparent: off)\n"
         "  --normal-strength <f> Normal map strength              (default 1.0)\n"
         "  --height-strength <f> Displacement bump strength       (default 0.15)\n"
         "\n"
@@ -139,8 +138,6 @@ struct Args {
     float camera_pitch = 8.0f;
     float distance = 1.0f;
     float fov = 32.0f;
-    bool floor = false;
-    bool floor_explicit = false;
     bool refresh = false;
     bool no_cache = false;
     bool no_skip = false;
@@ -229,12 +226,6 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.key_size = std::stof(next("--key-size"));
         } else if (a == "--ambient") {
             args.ambient = std::stof(next("--ambient"));
-        } else if (a == "--floor") {
-            args.floor = true;
-            args.floor_explicit = true;
-        } else if (a == "--no-floor") {
-            args.floor = false;
-            args.floor_explicit = true;
         } else if (a == "--refresh") {
             args.refresh = true;
         } else if (a == "--no-cache") {
@@ -393,17 +384,12 @@ sbp::RenderSettings render_settings(const Args& args) {
     if (given("--bg")) {
         if (args.bg == "transparent") {
             settings.background = sbp::BgMode::Transparent;
-            // An alpha cut-out must not contain the ground plane: it would be an
-            // opaque sheet across the whole lower half. --floor overrides.
-            if (!args.floor_explicit) settings.lighting.ground_plane = false;
-        } else if (args.bg == "gradient") {
-            settings.background = sbp::BgMode::Gradient;
-        } else {
+        } else if (args.bg == "solid") {
             settings.background = sbp::BgMode::Solid;
+        } else {
+            std::fprintf(stderr, "warn: --bg expects transparent|solid, got '%s'\n",
+                         args.bg.c_str());
         }
-    }
-    if (given("--floor") || given("--no-floor")) {
-        settings.lighting.ground_plane = args.floor;
     }
 
     if (given("--bg-color")) {

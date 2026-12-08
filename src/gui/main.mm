@@ -889,7 +889,6 @@ void draw_lighting_section(AppState& state) {
 
     slider_with_input(L("轮廓光", "Rim"), &light.rim_intensity, 0.0f, 4.0f, "%.2f");
     slider_with_input(L("平坦环境", "Ambient"), &light.ambient, 0.0f, 2.0f, "%.3f");
-    ImGui::Checkbox(L("影棚地面", "Studio floor"), &light.ground_plane);
 }
 
 void draw_environment_section(AppState& state) {
@@ -945,8 +944,8 @@ void draw_environment_section(AppState& state) {
 void draw_background_section(AppState& state) {
     if (!section_header(L("背景与相机", "Background & camera"))) return;
     int mode = static_cast<int>(state.settings.background);
-    const char* modes[] = {L("透明", "Transparent"), L("渐变", "Gradient"), L("纯色", "Solid")};
-    // BgMode: Transparent = 0, Gradient = 1, Solid = 2
+    const char* modes[] = {L("透明", "Transparent"), L("纯色", "Solid")};
+    // BgMode: Transparent = 0, Solid = 1
     if (ImGui::Combo(L("背景模式", "Background"), &mode, modes, IM_ARRAYSIZE(modes))) {
         state.settings.background = static_cast<sbp::BgMode>(mode);
     }

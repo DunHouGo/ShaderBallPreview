@@ -45,10 +45,9 @@ sbp::RenderSettings sample_settings() {
     settings.exposure = -0.5f;
     settings.camera.yaw_deg = 12.0f;
     settings.camera.fov_y_deg = 26.0f;
-    settings.background = sbp::BgMode::Gradient;
+    settings.background = sbp::BgMode::Solid;
     settings.lighting.key_azimuth_deg = -95.0f;
     settings.lighting.envmap_path = "/library/base/studio.exr";
-    settings.lighting.ground_plane = true;
     return settings;
 }
 
@@ -86,7 +85,7 @@ int main() {
                   "settings payload survives");
             check(sbp::settings_equal(doc.settings, source.settings),
                   "settings_equal accepts the roundtripped document");
-            check(doc.settings.lighting.ground_plane, "boolean knobs survive");
+            check(doc.settings.background == sbp::BgMode::Solid, "boolean knobs survive");
         }
 
         // Saving over an existing file must replace it, not append.

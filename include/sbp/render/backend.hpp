@@ -21,7 +21,9 @@ struct ImageBuffer {
 };
 
 enum class Tonemap : std::uint8_t { Aces = 0, Agx, Reinhard, Linear };
-enum class BgMode : std::uint8_t { Transparent = 0, Gradient, Solid };
+/// Backdrop of the preview. Transparent ships the alpha channel untouched (the
+/// product-shot default); Solid bakes a flat background colour and drops alpha.
+enum class BgMode : std::uint8_t { Transparent = 0, Solid = 1 };
 
 struct CameraSettings {
     float yaw_deg = 0.0f;
@@ -53,8 +55,6 @@ struct LightingSettings {
 
     float rim_intensity = 0.4f;       // rim/back softbox multiplier (analytic rig only)
     float ambient = 0.35f;            // flat ambient added to the diffuse term (linear)
-
-    bool ground_plane = false;        // opt-in studio floor (y = -1, contact shadow)
 };
 
 struct RenderSettings {
@@ -68,9 +68,8 @@ struct RenderSettings {
     float normal_strength = 1.0f;     // normal map intensity (0 disables)
     float height_strength = 0.15f;    // displacement-as-bump intensity
     // Cut-out by default: the preview is a product shot, so it ships with an
-    // alpha channel instead of a baked backdrop. BgMode::Solid / ::Gradient
-    // bake a backdrop and drop the alpha; the ground plane is off by default
-    // because it would fill the transparent area with an opaque sheet.
+    // alpha channel instead of a baked backdrop. BgMode::Solid bakes the
+    // background colour flat and drops the alpha.
     BgMode background = BgMode::Transparent;
     float bg_color[3] = {0.0932f, 0.0932f, 0.0932f};   // ~#181818 neutral dark grey
     CameraSettings camera;
@@ -79,7 +78,7 @@ struct RenderSettings {
 };
 
 struct RenderStats {
-    std::string backend;              // "vulkan" | "metal" | "cpu"
+    std::string backend;              // "metal" | "d3d12" | "cpu"
     std::string device_name;
     double cpu_ms = 0.0;              // upload + submit + readback
     double gpu_ms = 0.0;              // timestamp query, 0 when unavailable
