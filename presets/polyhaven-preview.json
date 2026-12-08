@@ -17,11 +17,15 @@
     "normal_strength": 0.85,
     "height_strength": 0.15,
     "background": "solid",
-    "bg_color": [0.169, 0.169, 0.169],
+    "bg_color": [
+      0.169,
+      0.169,
+      0.169
+    ],
     "camera": {
       "yaw_deg": 0.0,
       "pitch_deg": 8.0,
-      "distance_scale": 0.72,
+      "distance_scale": 0.85,
       "fov_y_deg": 32.0
     },
     "lighting": {
@@ -29,11 +33,19 @@
       "key_elevation_deg": 45.0,
       "key_intensity": 1.8,
       "key_size_deg": 30.0,
-      "key_color": [1.0, 1.0, 1.0],
+      "key_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "fill_intensity": 1.4,
-      "fill_color": [0.68, 0.77, 0.84],
+      "fill_color": [
+        0.68,
+        0.77,
+        0.84
+      ],
       "rim_intensity": 0.4,
-      "ambient": 0.08,
+      "ambient": 0.35,
       "env_intensity": 0.0,
       "ground_plane": false
     }
