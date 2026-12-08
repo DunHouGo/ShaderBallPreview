@@ -1687,6 +1687,10 @@ void init_app(AppState& state) {
         const std::string envmap = resolve_default_envmap();
         if (!envmap.empty()) {
             state.settings.lighting.envmap_path = envmap;
+            // The new default env_intensity is 0 (the polyhaven-preview look,
+            // analytic-only). Explicitly picking the studio HDRI implies
+            // wanting it visible, so raise the multiplier back to 1.
+            state.settings.lighting.env_intensity = 1.0f;
             std::fprintf(stderr, "[sbp-gui] envmap: %s\n", envmap.c_str());
         }
     }
