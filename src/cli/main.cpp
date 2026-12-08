@@ -93,7 +93,7 @@ void print_usage() {
         "  --fov <deg>           Vertical field of view             (default 32)\n"
         "\n"
         "DETECTION / BACKEND\n"
-        "  --profile <id>      Restrict to one profile (gsg|polyhaven|fab|polygon)\n"
+        "  --profile <id>      Restrict the fallback rules to one file (generic|gsg|polyhaven|fab|polygon)\n"
         "  --max-depth <n>     Directory recursion depth, 0..64 (default: 3)\n"
         "  --refresh           Ignore cached .pbr.json and re-detect\n"
         "  --no-cache          Do not read or write sidecars\n"

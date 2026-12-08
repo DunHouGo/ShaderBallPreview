@@ -50,47 +50,45 @@
 
 ---
 
-## 3. 四类方言的命名解剖
+## 3. 常见命名形态（一份表覆盖全部）
 
-### 3.1 gsg（Greyscale Gorilla Texture Kit 风格）
+识别**不猜厂商**。早期版本按布局特征给素材打 `polyhaven` / `gsg` / `fab` 之类的标签，命中标签
+才允许某条规则生效——结果是一种写法被"支持"、另一种写法静默掉队，而标签本身只是外观习惯。
+现在只有一张与厂商无关的关键字表（`src/pbr/name_match.cpp`），下面这些写法走同一条代码路径、
+得到完全一致的结果。
+
+### 3.1 Substance / GSG 式（PascalCase 标记）
 
 ```
 Concrete_Wall_BaseColor.png
 Concrete_Wall_Roughness.png
-Concrete_Wall_Metallic.png
-Concrete_Wall_Normal.png          # 默认 OpenGL
+Concrete_Wall_Normal.png          # 无约定标记 → 按 OpenGL 处理
 Concrete_Wall_Height_16bit.exr
-Concrete_Wall_AO.png
 ```
-特征：PascalCase 标记、下划线分隔、无分辨率段、置换常为 16-bit EXR。
-套名推导：去掉末尾 `<Map>` 标记 → `Concrete_Wall`。
 
-### 3.2 polyhaven（Poly Haven / ambientCG 风格）
+### 3.2 Poly Haven / ambientCG 式（`<asset>_<map>_<res>`）
 
 ```
 textures/rock_boulder_02_diff_4k.jpg
 textures/rock_boulder_02_nor_gl_4k.jpg
-textures/rock_boulder_02_arm_4k.jpg
+textures/rock_boulder_02_arm_4k.jpg     # R=AO, G=Rough, B=Metal
 textures/rock_boulder_02_disp_4k.png
 ```
-特征：全小写、`<asset>_<map>_<res>` 三段式、`arm` 为打包图（R=AO, G=Rough, B=Metal）、法线分 `nor_gl` / `nor_dx`。
-套名推导：去掉末尾 `_<map>_<res>` → `rock_boulder_02`。分辨率 token 必须**先**剥离，否则同一材质的 2K/4K 会被裂成两套。
 
-### 3.3 fab（Fab / Quixel Megascans，UE 约定）
+### 3.3 Fab / Megascans 式（UE 约定：前缀 + 单字母代码）
 
 ```
 T_Rock_Moss_BC_4K.png
 T_Rock_Moss_N_4K.png
 T_Rock_Moss_ORM_4K.png
 T_Rock_Moss_H_4K.exr
-# 亦存在长名变体
-Rock_Moss_basecolor_2k.jpg
-Rock_Moss_normal_2k.jpg
 ```
-特征：`T_` 前缀 + 单字母/双字母代码 + 分辨率后缀；`ORM` 与 `RMA` 并存；法线为 DirectX。
-套名推导：剥离 `T_` 前缀、末尾代码与分辨率 → `Rock_Moss`。
 
-### 3.4 polygon（商城风格，分隔符混用）
+单字母代码只在**名字尾部**算数（允许后面跟分辨率/UDIM），所以你自己的素材叫
+`Rock_N_4K.png` 也一样被识别。`T_` 前缀属于素材身份的一部分，**不**被剥掉：
+`T_Rock` 与 `Rock` 会被当成两套不同素材——它们本来就是两个不同命名体系。
+
+### 3.4 商城风（分隔符混用）
 
 ```
 brick_wall_02-basecolor-2K.jpg
@@ -98,61 +96,77 @@ brick_wall_02-normal-2K.jpg
 brick_wall_02-roughness-2K.jpg
 brick_wall_02-ao-2K.jpg
 ```
-特征：`_` 与 `-` 混用、分辨率段可能缺失、地图名可能带 `gl/dx` 后缀。
-套名推导：去掉末尾 `<map>[-_]<res>` → `brick_wall_02`。
 
-> 说明：`polygon` 配置覆盖"分隔符混用 + 商城常见地图名"的一般形态。若实际素材库使用其他写法，直接修改 `profiles/polygon.json` 即可，无需重新编译（设计原则 P1）。
+### 3.5 中文命名
 
----
+```
+木纹_基础色_1k.jpg
+木纹_法线_1k.exr
+木纹_粗糙度_1k.exr
+木纹_ARM_1k.jpg
+```
 
-## 4. 别名表（L1 词法层的数据源）
+表内支持的角色词：`基础色 / 底色 / 漫反射 / 颜色`、`法线`、`粗糙度 / 粗糙`、`金属度 / 金属`、
+`高度 / 置换 / 凹凸`、`环境光遮蔽 / 遮蔽`、`自发光`、`透明度 / 遮罩`、`镜面 / 高光`、`光泽度`。
+名字与路径全程按 UTF-8 处理（`include/sbp/core/paths.hpp`），Windows 上不会因为 ANSI 代码页乱码
+而识别失败或打印成 `ľ��`。
 
-| 角色 | 归一化 token |
-|------|-------------|
-| BaseColor | `basecolor` `base_color` `basecolour` `albedo` `diffuse` `diff` `color` `colour` `col` `bc` `d` |
-| Metallic | `metallic` `metalness` `metal` `mtl` `m` |
-| Roughness | `roughness` `rough` `rgh` `r` |
-| Normal | `normal` `norm` `nrm` `nor` `n` `normalgl` `normaldx` |
-| Height | `height` `displacement` `disp` `bump` `hgt` `h` |
-| AmbientOcclusion | `ao` `ambientocclusion` `ambient_occlusion` `occlusion` `occ` `cavity` |
-| Emissive | `emissive` `emission` `emit` `e` |
-| Opacity | `opacity` `alpha` `mask` `masks` `cutout` |
-| Specular | `specular` `spec` `refl` `reflection` |
-| Glossiness | `glossiness` `gloss` `gls` |
-| Clearcoat | `clearcoat` `coat` |
-| Sheen | `sheen` |
-| Anisotropy | `anisotropy` `aniso` |
-| Transmission | `transmission` `translucency` `translucent` |
-| Ior | `ior` `indexofrefraction` |
-| Subsurface | `subsurface` `sss` |
+## 4. 关键字表
 
-**单字母别名（`d/n/r/m/e/h`）只能在"布局已确认"时生效**：必须同时满足 ① 同目录下存在 ≥2 个代码式文件 ② 文件名主干长度 ≥3 ③ profile 的 `layout_hint` 命中。否则一律降权至 0.4 以下，避免 `metal_crate_d.png` 被解读成 diffuse 之外的歧义。
+`match_texture_name()` 用一张扁平表，每条记录是 `(关键字, 角色, 精度, 约定, 打包通道)`：
 
----
+| 角色 | 关键字（节选） | 精度 |
+|------|---------------|------|
+| BaseColor | `basecolor` `basecolour` `albedo` `diffuse` `diff` `diffcol` `bc` | 1.0 |
+| BaseColor | `color` `colour` `base` `col` | 0.78 |
+| Metallic | `metallic` `metalness` `metal` `mtl` `f0` | 1.0 |
+| Metallic | `met` | 0.78 |
+| Roughness | `roughness` `rough` `rgh` | 1.0 |
+| Glossiness | `glossiness` `gloss` `gls` | 1.0 |
+| Specular | `specular` `speclevel` `reflection` `refl` | 1.0 |
+| Specular | `spec` | 0.8 |
+| Normal | `normal` `normalmap` `nrm` `norm` `nrml` | 1.0 |
+| Normal | `nor_gl` / `nrm_gl` / `normalgl`（→ `opengl`）、`nor_dx` / `nrm_dx` / `normaldx`（→ `directx`） | 1.0 |
+| Height | `height` `heightmap` `height16` `displacement` `disp` `disp16` `dsp` `bump` `bmp` `hgt` | 1.0 |
+| AmbientOcclusion | `ambientocclusion` `ao` `occlusion` `mixedao` `cavity` | 1.0 |
+| Emissive | `emissive` `emission` `emit` | 1.0 |
+| Opacity | `opacity` `alphamask` `alpha` `cutout` `transparency` `mask` | 1.0 |
+| Opacity | `op` | 0.75 |
+| Sheen / Clearcoat / ClearcoatRoughness / Anisotropy / Transmission / Ior / Subsurface | 各自单字与复合词（`coat_roughness`、`sheen_roughness` 等） | 1.0 |
+| 打包图 | `arm` `orm`（R=AO, G=Rough, B=Metal）、`rma`（R=Rough, G=Metal, B=AO）、`mrao` | 0.95 |
+| 尾部代码 | `n` / `r` / `m` / `h`（仅名字尾部，可跟分辨率/UDIM） | 0.75 |
+
+三条匹配规则：
+
+1. **整 token 边界**：`wood_diffuse` 命中，`wood_diffraction` 不命中，`albedometer` 不命中。
+2. **靠后的赢**：多关键字同时命中时，结束位置最靠后的胜出；同样靠后则取更长者。
+   `wood_sheen_roughness` → Sheen（`sheenroughness` 比 `roughness` 长且同结尾），
+   `wood_coat_roughness` → ClearcoatRoughness。
+3. **尾部才生效**：单字母代码必须落在名字尾部（`T_Rock_Moss_N_4K` 成立，`n_wood_diffuse` 不成立）。
 
 ## 5. 识别算法
 
-### 5.1 三层结构
+### 5.1 两层结构
 
 ```
 文件条目
   │
   ├─ L0 前置过滤：扩展名白名单 + 魔数校验 + 隐藏文件排除 + 体积下限(>1 KB)
   │
-  ├─ L1 词法层（O(1)）
-  │    1. 取文件名主干（去扩展名）
-  │    2. 剥离尾部分辨率 token： (?:[_\-]?(?:1k|2k|4k|8k|16k|512|1024|2048|4096|8192))$
-  │    3. 从尾部按分隔符切出 token，最多取 3 个，逐个与别名哈希表比对
-  │    4. 命中即产出候选 (role, token, specificity)
+  ├─ L1 关键字层（主路径，纯字符串，无 I/O）
+  │    1. 归一化：抹平分隔符/大小写，逐字符记录归一化下标（origin[]）
+  │    2. 扫整张表，按"靠后的赢 / 同位置取长"选最佳关键字
+  │    3. 产出 role、打包通道、精度、法线约定、分辨率、UDIM、容器格式优先级
+  │    4. 用 origin[] 还原残干（保留原大小写），丢弃命中词/分辨率/UDIM/噪声词
   │
-  ├─ L2 结构层（仅 L1 未命中或存在结构信号时）
-  │    1. 按 profile.rules 优先级降序，对主干执行预编译正则（锚定 $）
-  │    2. 单条正则 1 ms 超时保护（std::regex 不可中断，改用 token 预筛后再跑）
-  │    3. 命中产出候选，并记录 rule id 作为 evidence
+  ├─ L2 规则层（仅 L1 未命中时）
+  │    1. 按 profile.rules 优先级降序跑预编译正则（锚定，icase）
+  │    2. 命中产出 role 与打包通道，evidence 记 `regex:<rule id>`，
+  │       rule_source 记 profile id（侧车 `profile` 字段的唯一来源）
   │
   └─ L3 集合层
        1. 用"残干"聚类成套
-       2. 跨文件投票：角色集合完整性、命名风格一致性、分辨率一致性
+       2. 套内按 分辨率 → 专用图优先 → 容器格式 → 精度 → 路径 选出主贴图
        3. 冲突消解与置信度合成
 ```
 
@@ -160,72 +174,72 @@ brick_wall_02-ao-2K.jpg
 
 ```
 stem      = "brick_wall_02-basecolor-2K"
-strip res = "brick_wall_02-basecolor"
-strip map = "brick_wall_02"        ← 聚类键 = (目录, lowercase(残干), 归一化分隔符)
+drop map  = "brick_wall_02"        ← 聚类键 = (目录, lowercase(残干，去掉分隔符))
 ```
 
 - 若残干为空（如 `BaseColor.png`），聚类键回退为整个 stem。
-- 同键文件组成候选集；是否成为 `MaterialSet` 只由置信度阈值决定（见 §5.4）。
-  单文件套图（只有一张 BaseColor）会被接受，并带 `missing-normal` + `low-confidence-set`。
-- **不跨子目录合并**：聚类键 = (父目录, 残干)。`4k/` 与 `1k/` 下的同名套图各自成一套，
-  这样不会把 A 目录的 `wood` 与 B 目录的 `wood` 混成一套十几张贴图的怪物。
-- 递归深度由 `DetectOptions::max_depth`（默认 3，CLI `--max-depth`）限制；超出部分在报告中
-  给出 `depth-truncated` 与 `depth-skipped: <dir>`，不会静默丢弃。
-- 分辨率 token 匹配大小写不敏感（`_4K` == `_4k`）。分词器会把"数字 + K"保留为单 token：
-  否则 camelCase 切分会把 `4K` 切成 `4` + `K`，别名表（按 token 尾部查表）命中失败，
-  一套图会被拆成每个文件一套，绝大多数随后被置信度拒掉。
-- 正则兜底（L2）命中后同样要剥掉地图标记再取残干，与别名路径（L1）保持一致；
-  否则残干里带着 `_BC_4K`，同一套图的每个文件都会得到不同的聚类键。
+- 分辨率 token 出现在**任意位置**都会被摘除：`brick_2k_basecolor` 与 `brick_4k_basecolor`
+  都归到 `brick`，不再按分辨率裂套。
+- UDIM 瓦片（`1001`…）不是分辨率、也不是新素材，同样从残干里摘掉。
+- 噪声词 `map / tex / texture / dx / gl / directx / opengl / tga` 不参与残干。
+- **不跨子目录合并**：聚类键含父目录，`4k/` 与 `1k/` 下的同名套图各自成一套。
+- 递归深度由 `DetectOptions::max_depth`（默认 3，CLI `--max-depth`）限制；超出部分报告
+  `depth-truncated` / `depth-skipped: <dir>`，不会静默丢弃。
 
 ### 5.3 角色冲突消解
 
 | 情形 | 处理 |
 |------|------|
-| 同角色命中多文件 | 保留置信度最高者；其余写入 `warnings: duplicate-role` 并保留路径 |
-| `Roughness` 与 `Glossiness` 同时存在 | 视为 SG 套图，两者都保留，模型切 `SpecularGlossiness` |
-| 打包图与独立图并存（`arm` + `rough`） | 独立图优先（信息更精确），打包图降级为备用 |
-| `Height` 与 `Bump` 并存 | 保留 `Height`（16-bit 优先），`Bump` 记 warning |
+| 同角色多文件 | 排序后第一个为主：`分辨率↓ → 专用图优先于打包图 → 容器格式↓ → 精度↓ → 文件名↑`；其余保留为备选 |
+| 同角色同分辨率、不同容器 | EXR(100) > TIFF(95) > HDR(90) > PNG(85) > TGA(80) > DDS(70) > JPG(60) > BMP(50) > KTX2(40) |
+| 打包图与独立图并存（`arm` + `rough.exr`） | 独立图优先；打包图仍按通道绑定，供缺图时回退 |
+| `Roughness` 与 `Glossiness` 同时存在 | 视为 SG 套图，模型切 `SpecularGlossiness`（`r = 1 - g`） |
+
+`resolution-variant` 告警只在**同角色、同通道掩码、不同分辨率**时才出现，所以
+`rough.exr` 与 `arm.jpg` 并存不会伪造一条分辨率告警：
+
+```
+warn: resolution-variant: BaseColor uses plank_4k_basecolor.png (4096px); alternates: plank_2k_basecolor.png (2048px)
+```
 
 ### 5.4 置信度
 
-单条绑定置信度：
+单条绑定：
 
 ```
-conf = clamp(
-          weight                                  // 规则权重，1.0 为锚定精确匹配
-        * specificity                             // 精确 token 1.0 / 疑似单字母 0.6 / 结构推断 0.85
-        + layout_bonus                            // profile.layout_hint 命中：0 ~ 0.10
-        + consistency_bonus                       // 同组内该角色唯一且命名风格一致：0 ~ 0.08
-        - ambiguity_penalty,                      // 每个竞争规则（分差 < 0.05）：-0.15
-        0.0, 1.0)
+conf = specificity                    // 关键字层：来自表内精度（1.0 / 0.95 / 0.78 / 0.75）
+conf = rule.weight * 0.85             // 规则层：回退命中一律打折
 ```
 
 集合置信度：
 
 ```
-coverage     = |已识别必备角色| / |必备角色|          // MR 必备 = {BaseColor, Normal, Roughness, Metallic}
-set_conf     = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
+coverage  = |已识别必备角色| / |必备角色|      // MR 必备 = {BaseColor, Normal, Roughness, Metallic}
+set_conf  = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
 ```
 
-阈值：`≥0.85` 静默接受；`0.60–0.85` 接受 + warning；`<0.60` 拒绝写侧车，进入报告待办。
+阈值：`≥0.85` 静默接受；`0.60–0.85` 接受 + `low-confidence-set`；`<0.60` 拒绝。
 
 ### 5.5 打包图展开
 
-```json
-{ "role": "Roughness",
-  "pattern": "(?i)(?:^|[_\\-])arm(?:_(?:1k|2k|4k|8k|16k))?$",
-  "packed_channels": "R=AmbientOcclusion,G=Roughness,B=Metallic" }
-```
+打包图在关键字表里就是一个条目（`arm` / `orm` / `rma` / `mrao`），命中后按表内顺序产出多个
+`MapBinding`，共用同一 `path`，`channel_mask` 分别为 `0x1/0x2/0x4`：
 
-命中后产出 3 条 `MapBinding`，共用同一 `path`，各自 `channel_mask` 为 `0x1/0x2/0x4`；解码期只解码一次纹理，着色时按掩码采样。`RMA` 变体通过 profile 覆盖或 `--packed-order rma` 命令行开关重排。
+| 打包名 | R | G | B |
+|--------|----|----|----|
+| `arm` / `orm` | AO | Roughness | Metallic |
+| `rma` | Roughness | Metallic | AO |
+| `mrao` | Metallic | Roughness | AO |
+
+解码期只解码一次纹理，着色时按掩码采样。`DetectOptions::split_packed_maps=false`
+（CLI 无对应开关，SDK 可用）时打包图不展开，只作为单张绑定保留。
 
 ### 5.6 法线约定
 
-- 文件名含 `_dx` / `_directx` / `normaldx` → `normal_convention = "directx"`，渲染前翻转 G 通道。
-- 含 `_gl` / `_ogl` / `normalgl` 或无标记 → `"opengl"`。
-- 无法判定且文件同组存在两种约定 → 保留高分者并 warning `normal-convention-ambiguous`。
-
----
+- 关键字命中带约定的变体（`nor_gl` / `normalgl` …）→ `opengl`；`nor_dx` / `normaldx` … → `directx`。
+- 约定写进 `MapBinding::evidence`（`token:norgl (opengl)`），渲染期由
+  `looks_like_directx_normals()` 读取并决定是否翻转 G 通道——这条契约不能丢。
+- 无标记的 `normal` 不写约定，按 OpenGL 处理。
 
 ## 6. 误判防线与已知陷阱
 
@@ -237,7 +251,9 @@ set_conf     = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
 | 非图片文件 | `Thumbs.db`、`.psd`、`_preview.jpg` | 扩展名白名单 + 魔数校验 + `preview/thumb` 前缀排除 |
 | 单图散落被误聚 | 目录下 5 张无关图 | 必备角色缺失 → 置信度 < 0.6 → 不产出套 |
 | 同名不同分辨率混套 | `_2k` 与 `_4k` 并存 | 分辨率作为套内属性（取最高并记录），不参与聚类键 |
-| Unicode 路径 | 中文目录、空格 | `std::filesystem::path` 全程；CI 含中文路径用例 |
+| 同角色多格式 | `albedo.exr` + `albedo.png` | 容器格式优先级决定主图，其余留作备选 |
+| 前缀差异不合并 | `T_Rock_BaseColor` 与 `Rock_BaseColor` | 残干不同（`T_Rock` vs `Rock`），各自成套：`T_` 是权重命名体系的一部分 |
+| Unicode 路径 | 中文目录、空格、中文贴图名 | 标签全程 UTF-8（`path_utf8()`），I/O 走原生窄串；CI 含中文用例 |
 
 ---
 
@@ -247,17 +263,21 @@ set_conf     = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
 
 | 类别 | 套数 | 说明 |
 |------|------|------|
-| gsg | 50 | 含 10 套纯标量（仅 basecolor） |
-| polyhaven | 50 | 含 20 套 ARM 打包、10 套 nor_dx |
-| fab | 50 | 含 15 套 ORM、5 套 RMA、10 套单字母代码 |
-| polygon | 50 | 含 10 套分隔符混用、5 套缺法线 |
+| PascalCase 式（Substance / GSG） | 50 | 含 10 套纯标量（仅 basecolor） |
+| `<asset>_<map>_<res>` 式（Poly Haven） | 50 | 含 20 套 ARM 打包、10 套 nor_dx |
+| UE 式（`T_` 前缀 + 单字母代码） | 50 | 含 15 套 ORM、5 套 RMA、10 套单字母代码 |
+| 分隔符混用式（商城） | 50 | 含 10 套分隔符混用、5 套缺法线 |
+| 中文命名 | 20 | 基础色/法线/粗糙度/ARM |
 | 负样本 | 20 | 非贴图文件、损坏文件、无套结构的散图 |
+
+语料只按**写法**分类，不按厂商分类——同一个匹配器必须同时通过全部五类。回归入口：
+`tests/unit/match_test.cpp`（纯字符串，131 项）与 `tests/unit/detect_test.cpp`（真实目录）。
 
 标注格式：
 
 ```json
 { "set": "polyhaven/rock_boulder_02",
-  "profile": "polyhaven",
+  "profile": "generic",              // 关键字表命中，无需任何回退规则
   "expected": { "BaseColor": "textures/rock_boulder_02_diff_4k.jpg",
                 "Roughness": "textures/rock_boulder_02_arm_4k.jpg#G",
                 "Metallic":  "textures/rock_boulder_02_arm_4k.jpg#B",
@@ -289,7 +309,11 @@ set_conf     = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
 - 渲染器按 `maps` 顺序回退：角色主图不可读时改用打包图通道（如 `arm.G`），法线缺失时以置换图做凹凸推导，并在 `RenderStats.warnings` 中给出原因；
 - 侧车保留原始绑定与 `colorspace`，接入 EXR 读取器后无需重新识别即可直接使用。
 
-## 8. profile JSON 字段规范
+## 8. profile JSON 字段规范（回退规则）
+
+> 只有在关键字表描述不了的布局下才需要写规则文件。`layout_hint`、`profile_bonus`、
+> `map_tokens`、`aliases` 属于历史字段，仍被解析但**不参与匹配**：布局暗示不是血统，
+> 早先让它们决定"这条规则能不能生效"正是误判的根源。
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|

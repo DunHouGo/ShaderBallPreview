@@ -24,7 +24,7 @@ C++23 实现，产物是**单文件可执行体**：无安装器、无额外运�
 3. [启动 GUI](#启动-gui)
 4. [CLI 基本用法](#cli-基本用法)
 5. [批量生成](#批量生成)
-6. [支持的格式与命名方言](#支持的格式与命名方言)
+6. [支持的格式与命名形态](#支持的格式与命名形态)
 7. [目录结构](#目录结构)
 8. [常见问题](#常见问题)
 9. [开发与测试](#开发与测试)
@@ -288,7 +288,7 @@ sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
 
 ---
 
-## 支持的格式与命名方言
+## 支持的格式与命名形态
 
 | 读取 | 写出 |
 |------|------|
@@ -298,15 +298,22 @@ sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
 - **TIFF**：条带/瓦片、NONE/LZW/Deflate/PackBits、8/16-bit、float32、Predictor 2、灰度/RGB/调色板。
 - 不支持：KTX2（识别阶段以 `not-an-image` 警告跳过）、CMYK/YCbCr 的 TIFF、JPEG-in-TIFF（渲染阶段返回明确错误，不会错解码）。
 
-命名方言是数据而非代码，改 `profiles/*.json` 即生效：
+贴图识别是**厂商无关**的：一张表里的关键字决定角色，不猜素材来自哪家库。下面五种写法
+得到完全一致的结果（同一套、同四个角色）：
 
-| profile | 文件名形态 | 打包图 |
-|---------|-----------|--------|
-| `polyhaven` | `rock_boulder_02_diff_4k.jpg` | `arm`（R=AO, G=Rough, B=Metal） |
-| `gsg` | `Concrete_Wall_BaseColor.png` | 无 |
-| `fab` | `T_Rock_Moss_BC_4K.png` | `orm` / `rma` |
-| `polygon` | `brick_wall_02-basecolor-2K.jpg` | 无 |
-| `generic` | 任意布局，仅尾部 token 匹配 | 无 |
+| 写法 | 示例 | 打包图 |
+|------|------|--------|
+| Poly Haven / ambientCG | `rock_boulder_02_diff_4k.jpg` | `arm`（R=AO, G=Rough, B=Metal） |
+| Substance / GSG | `Concrete_Wall_BaseColor.png` | 无 |
+| Fab / Megascans（UE） | `T_Rock_Moss_BC_4K.png` | `orm` / `rma` |
+| 短横线商城风 | `brick_wall_02-basecolor-2K.jpg` | 无 |
+| 中文命名 | `木纹_基础色_1k.jpg`、`木纹_法线_1k.exr` | `arm` |
+
+匹配规则：整 token 边界（`wood_diffuse` 命中、`wood_diffraction` 不命中）；多关键字同时命中时
+"靠后的赢、同样靠后取更长"（`coat_roughness` 归 clearcoat 粗糙度而不是普通粗糙度）；
+单字母代码 `n/r/m/h/bc` 只在名字尾部出现时才算数（`T_Rock_Moss_N_4K` 是法线）。
+`profiles/*.json` 仍然保留，但只作为**回退**：关键字表无法描述的特殊布局才用它，
+`profile` 字段因此只报告"哪个回退规则命中"，`generic` 表示关键字表独立完成，不再指厂商。
 
 分辨率 token（`1k/2k/4k/…`、`512…8192`、`1024px`）可以出现在文件名任意位置——`brick_2k_basecolor`
 与 `brick_4k_basecolor` 会归到**同一套**（`brick`），不再按分辨率裂成两套。
@@ -318,7 +325,8 @@ warn: resolution-variant: BaseColor uses brick_4k_basecolor.png (4096px); altern
 ```
 
 不同角色用不同分辨率（`normal` 只有 2k、`roughness` 只有 1k）同样正常，每个贴图按自身尺寸采样。
-选择顺序是 `分辨率 → 专用图优先于打包图 → 置信度 → 路径`，因此结果与扫描顺序无关。
+选择顺序是 `分辨率 → 专用图优先于打包图 → 容器格式（EXR > TIFF > PNG > TGA > JPG）→ 置信度 → 路径`，
+因此结果与扫描顺序无关：`wood_albedo.exr` 与 `wood_albedo.png` 同时存在时用 EXR。
 
 ---
 
@@ -330,10 +338,10 @@ src/
   cli/             命令行入口
   gui/             图形编辑器（Dear ImGui + Metal，独立目标 sbp-gui，仅 macOS）
   core/            Result/日志/版本
-  pbr/             识别、方言规则编译、侧车读写
+  pbr/             识别（厂商无关关键字表）、回退规则编译、侧车读写
   render/          CPU / Metal / Direct3D 12 后端、环境贴图、EXR/TIFF 解码、设置 JSON
   batch/           批量引擎
-profiles/          命名方言规则（JSON，数据驱动）
+profiles/          回退规则（JSON，仅关键字表未覆盖的布局才需要）
 shaders/metal/     MSL 内核（构建期嵌入，运行时编译）
 shaders/hlsl/      HLSL 计算内核（同一套参数块的 D3D12 实现）
 third_party/       stb、nlohmann/json、tinyexr、miniz、Dear ImGui（均无运行时依赖）

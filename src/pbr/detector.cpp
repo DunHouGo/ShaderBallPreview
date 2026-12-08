@@ -17,6 +17,8 @@
 #include <unordered_map>
 
 #include "sbp/core/log.hpp"
+#include "sbp/core/paths.hpp"
+#include "sbp/pbr/name_match.hpp"
 #include "sbp/pbr/serializer.hpp"
 
 namespace fs = std::filesystem;
@@ -32,159 +34,7 @@ std::string lower_copy(std::string s) {
     return s;
 }
 
-std::string strip_separators(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (char c : s) {
-        const unsigned char u = static_cast<unsigned char>(c);
-        if (std::isalnum(u)) out.push_back(static_cast<char>(std::tolower(u)));
-    }
-    return out;
-}
-
-/// Length of the run of trailing digits in `s` (0 when the last char is not a digit).
-std::size_t trailing_digit_run(const std::string& s) {
-    std::size_t run = 0;
-    for (auto it = s.rbegin(); it != s.rend(); ++it) {
-        if (!std::isdigit(static_cast<unsigned char>(*it))) break;
-        ++run;
-    }
-    return run;
-}
-
-/// Split a filename stem on [-_. ] and on lower->upper camel boundaries.
-///
-/// `4K` / `2k` must stay a single token: the camel splitter would otherwise cut
-/// `_4K` into `4` + `K`, the resolution-token check would never fire, and the
-/// map-tag alias lookup (which runs on the token tail) would miss. That single
-/// detail used to fragment every `_4K`-named set into one set per file.
-std::vector<std::string> split_tokens(const std::string& stem) {
-    std::vector<std::string> tokens;
-    std::string current;
-    auto flush = [&]() {
-        if (!current.empty()) {
-            tokens.push_back(current);
-            current.clear();
-        }
-    };
-    for (std::size_t i = 0; i < stem.size(); ++i) {
-        const char c = stem[i];
-        const unsigned char u = static_cast<unsigned char>(c);
-        if (c == '_' || c == '-' || c == '.' || c == ' ' || c == '(' || c == ')') {
-            flush();
-            continue;
-        }
-        if (std::isupper(u) && !current.empty()) {
-            const unsigned char prev = static_cast<unsigned char>(current.back());
-            const std::size_t digits = trailing_digit_run(current);
-            const bool resolution_suffix = digits >= 1 && digits <= 2 && (c == 'K');
-            if (!resolution_suffix && (std::islower(prev) || std::isdigit(prev))) flush();
-        }
-        current.push_back(c);
-    }
-    flush();
-    return tokens;
-}
-
-/// Pixel size encoded by a resolution token (`2k`, `2048`, `4K`, `1024px`), or 0
-/// when the token is not one. The numeric value is what orders resolution
-/// variants, so `16k` correctly ranks above `8k` (string ordering would not).
-int resolution_of_token(const std::string& token_lower) {
-    static const std::unordered_map<std::string, int> kRes{
-        {"512", 512},     {"1k", 1024},   {"1024", 1024}, {"1024px", 1024},
-        {"2k", 2048},     {"2048", 2048}, {"2048px", 2048},
-        {"4k", 4096},     {"4096", 4096}, {"4096px", 4096},
-        {"8k", 8192},     {"8192", 8192},
-        {"16k", 16384},
-    };
-    const auto it = kRes.find(token_lower);
-    return it == kRes.end() ? 0 : it->second;
-}
-
-bool is_resolution_token(const std::string& token_lower) {
-    return resolution_of_token(token_lower) != 0;
-}
-
-std::string join_tokens(const std::vector<std::string>& tokens, std::size_t begin) {
-    std::string out;
-    for (std::size_t i = begin; i < tokens.size(); ++i) out += strip_separators(tokens[i]);
-    return out;
-}
-
-std::string display_stem(const std::vector<std::string>& tokens, std::size_t count) {
-    std::string out;
-    for (std::size_t i = 0; i < count && i < tokens.size(); ++i) {
-        if (!out.empty()) out.push_back('_');
-        out += tokens[i];
-    }
-    return out;
-}
-
-// --------------------------------------------------------------------------- alias table
-
-struct AliasEntry {
-    TextureRole role = TextureRole::Unknown;
-    bool packed = false;
-    const char* packed_channels = nullptr;
-    bool fab_only = false;   // single-letter codes only valid in T_<asset>_<code>_<res> layouts
-    float specificity = 1.0f;
-};
-
-const std::unordered_map<std::string, AliasEntry>& alias_table() {
-    static const std::unordered_map<std::string, AliasEntry> table = [] {
-        std::unordered_map<std::string, AliasEntry> m;
-        auto add = [&](TextureRole role, std::initializer_list<const char*> names,
-                       float specificity = 1.0f) {
-            for (const char* name : names) m.emplace(name, AliasEntry{role, false, nullptr, false, specificity});
-        };
-        auto add_fab = [&](TextureRole role, std::initializer_list<const char*> names) {
-            for (const char* name : names) m.emplace(name, AliasEntry{role, false, nullptr, true, 0.6f});
-        };
-
-        add(TextureRole::BaseColor,
-            {"basecolor", "basecolour", "base_color", "albedo", "diffuse", "diff", "color",
-             "colour", "col", "base"});
-        add(TextureRole::Metallic, {"metallic", "metalness", "metal", "mtl"});
-        add(TextureRole::Roughness, {"roughness", "rough", "rgh"});
-        add(TextureRole::Normal,
-            {"normal", "norm", "nrm", "nor", "norgl", "normalgl", "nrmgl", "nordx", "normaldx",
-             "nrmdx"});
-        add(TextureRole::Height, {"height", "displacement", "disp", "bump", "hgt"});
-        add(TextureRole::AmbientOcclusion,
-            {"ao", "ambientocclusion", "occlusion", "occ", "cavity"});
-        add(TextureRole::Emissive, {"emissive", "emission", "emit"});
-        add(TextureRole::Opacity, {"opacity", "alpha", "mask", "masks", "cutout"});
-        add(TextureRole::Specular, {"specular", "spec", "refl", "reflection"});
-        add(TextureRole::Glossiness, {"glossiness", "gloss", "gls"});
-        add(TextureRole::Clearcoat, {"clearcoat", "coat"});
-        add(TextureRole::ClearcoatRoughness, {"clearcoatroughness", "coatroughness"});
-        add(TextureRole::Sheen, {"sheen"});
-        add(TextureRole::Anisotropy, {"anisotropy", "aniso"});
-        add(TextureRole::Transmission, {"transmission", "translucency", "translucent"});
-        add(TextureRole::Ior, {"ior", "indexofrefraction"});
-        add(TextureRole::Subsurface, {"subsurface", "sss"});
-
-        // Single-letter UE codes: only trusted when the T_ layout is present.
-        add_fab(TextureRole::BaseColor, {"bc", "d"});
-        add_fab(TextureRole::Normal, {"n"});
-        add_fab(TextureRole::Roughness, {"r"});
-        add_fab(TextureRole::Metallic, {"m"});
-        add_fab(TextureRole::Height, {"h"});
-        add_fab(TextureRole::Emissive, {"e"});
-        add_fab(TextureRole::AmbientOcclusion, {"o"});
-
-        m.emplace("arm", AliasEntry{TextureRole::Roughness, true,
-                                    "R=AmbientOcclusion,G=Roughness,B=Metallic", false, 0.95f});
-        m.emplace("orm", AliasEntry{TextureRole::Roughness, true,
-                                    "R=AmbientOcclusion,G=Roughness,B=Metallic", false, 0.95f});
-        m.emplace("rma", AliasEntry{TextureRole::Roughness, true,
-                                    "R=Roughness,G=Metallic,B=AmbientOcclusion", false, 0.95f});
-        m.emplace("mrao", AliasEntry{TextureRole::Roughness, true,
-                                     "R=Metallic,G=Roughness,B=AmbientOcclusion", false, 0.9f});
-        return m;
-    }();
-    return table;
-}
+// --------------------------------------------------------------------------- role helpers
 
 ColorSpace default_colorspace(TextureRole role) {
     switch (role) {
@@ -199,33 +49,6 @@ ColorSpace default_colorspace(TextureRole role) {
         default:
             return ColorSpace::Linear;
     }
-}
-
-struct ChannelRole {
-    std::uint32_t mask;
-    TextureRole role;
-};
-
-std::vector<ChannelRole> parse_packed(const std::string& spec) {
-    std::vector<ChannelRole> out;
-    std::stringstream ss(spec);
-    std::string item;
-    while (std::getline(ss, item, ',')) {
-        const auto eq = item.find('=');
-        if (eq == std::string::npos) continue;
-        const std::string channel = item.substr(0, eq);
-        const std::string role_name = item.substr(eq + 1);
-        std::uint32_t mask = 0;
-        if (channel == "R") mask = 0x1;
-        else if (channel == "G") mask = 0x2;
-        else if (channel == "B") mask = 0x4;
-        else if (channel == "A") mask = 0x8;
-        else continue;
-        const auto role = role_from_string(role_name);
-        if (!role.has_value()) continue;
-        out.push_back(ChannelRole{mask, *role});
-    }
-    return out;
 }
 
 // --------------------------------------------------------------------------- file scanning
@@ -250,20 +73,20 @@ struct ScannedFile {
     fs::path path;
     std::string filename;
     std::string stem;
-    std::string relative;
-    std::vector<std::string> tokens;   // resolution tokens already stripped
-    std::string residual_key;
-    std::string residual_display;
+    std::string residual_key;          // case/separator-insensitive grouping key
+    std::string residual_display;      // stem with the matched tokens removed
     TextureRole role = TextureRole::Unknown;
     float confidence = 0.0f;
     float specificity = 1.0f;
     std::string rule_id;
     std::string evidence;
+    std::string rule_source;      // profile id of the winning fallback rule, if any
     ColorSpace colorspace = ColorSpace::Linear;
-    float profile_bonus = 0.0f;
     bool had_resolution = false;
     int resolution = 0;                // pixels, from any `_1k` / `_2048` style token
-    std::vector<ChannelRole> packed;
+    int format = 0;                    // see format_priority()
+    std::string udim;                  // UDIM tile index, empty when absent
+    std::vector<PackedChannel> packed;
 };
 
 struct GroupKey {
@@ -284,56 +107,46 @@ struct Group {
     std::string profile_id;
 };
 
-/// L1: tail-token alias match. Returns true when a role was found.
-bool match_alias(ScannedFile& file, const std::string& profile_id) {
-    const auto& table = alias_table();
-    const std::size_t n = file.tokens.size();
-    const bool fab_layout = lower_copy(file.filename).rfind("t_", 0) == 0;
+/// Primary path: the flat keyword table in `sbp/pbr/name_match.hpp`.
+///
+/// Every naming style lands here -- `T_Rock_BC_4K`, `base color`, `BaseColor`,
+/// `wood_diffuse_1k`. The table is vendor-neutral on purpose: no per-vendor
+/// profile decides *whether* a token may match, only the token itself does.
+bool classify_keyword(ScannedFile& file) {
+    const NameMatch match = match_texture_name(file.filename);
+    if (!match.matched || match.role == TextureRole::Unknown) return false;
 
-    for (std::size_t span = std::min<std::size_t>(3, n); span >= 1; --span) {
-        if (span > n) continue;
-        const std::string candidate = join_tokens(file.tokens, n - span);
-        const auto it = table.find(candidate);
-        if (it == table.end()) continue;
+    file.role = match.role;
+    file.packed = match.packed;
+    file.specificity = match.specificity;
+    file.confidence = match.specificity;
+    file.rule_id = "keyword:" + match.keyword;
+    file.evidence = "token:" + match.keyword;
+    // The tangent-space convention has to survive into the evidence: the
+    // renderer flips the normal's green channel by looking for "dx" here.
+    if (!match.convention.empty()) file.evidence += " (" + match.convention + ")";
+    file.colorspace = default_colorspace(match.role);
+    file.format = match.format_priority;
+    file.udim = match.udim;
+    file.had_resolution = match.resolution != 0;
+    file.resolution = match.resolution;
 
-        const AliasEntry& entry = it->second;
-        if (entry.fab_only && !fab_layout) continue;
-
-        file.role = entry.role;
-        file.packed = entry.packed ? parse_packed(entry.packed_channels) : std::vector<ChannelRole>{};
-        file.specificity = entry.specificity;
-        file.confidence = entry.specificity;
-        file.rule_id = "alias:" + candidate;
-        file.evidence = "token:" + candidate;
-        file.colorspace = default_colorspace(entry.role);
-        if (profile_id == "fab" && fab_layout) file.profile_bonus = 0.08f;
-        else if (profile_id == "polyhaven") file.profile_bonus = 0.05f;
-
-        // Everything from the matched span onward is the map tag; keep the rest.
-        file.tokens.resize(n - span);
-        return true;
-    }
-    return false;
+    const std::string residual = match.leftover.empty() ? file.stem : match.leftover;
+    file.residual_display = residual;
+    file.residual_key = normalize_name(residual).text;
+    return true;
 }
 
-/// The regex only proves "this stem contains a map tag"; it does not say which
-/// tokens form the tag. Drop the shortest trailing token run that appears inside
-/// the regex match, so `T_Rock_Moss_BC_4K` keeps `T_Rock_Moss` as its residual
-/// instead of its whole stem. Without this, every file of a regex-matched set got
-/// a distinct residual and the set splintered into one pseudo-set per texture.
-void trim_matched_tag(ScannedFile& file, const std::string& match_text) {
-    const std::string match_key = strip_separators(match_text);
-    const std::size_t n = file.tokens.size();
-    for (std::size_t span = std::min<std::size_t>(3, n); span >= 1; --span) {
-        const std::string candidate = join_tokens(file.tokens, n - span);
-        if (candidate.size() < 2) continue;
-        if (match_key.find(candidate) == std::string::npos) continue;
-        file.tokens.resize(n - span);
-        return;
-    }
+void trim_separators(std::string& s) {
+    auto is_sep = [](char c) {
+        return c == '_' || c == '-' || c == ' ' || c == '.';
+    };
+    while (!s.empty() && is_sep(s.front())) s.erase(s.begin());
+    while (!s.empty() && is_sep(s.back())) s.pop_back();
 }
 
-/// L2: profile regex fallback.
+/// Fallback: profile rules describe layouts the keyword table cannot (hashed
+/// suffixes, language-specific tokens). Only consulted when no keyword matched.
 bool match_regex(ScannedFile& file, const std::vector<NamingProfile>& profiles) {
     for (const auto& profile : profiles) {
         for (const auto& rule : profile.rules) {
@@ -347,63 +160,32 @@ bool match_regex(ScannedFile& file, const std::vector<NamingProfile>& profiles) 
             if (!std::regex_search(file.stem, found, re)) continue;
 
             file.role = rule.role;
-            file.packed = rule.packed_channels.empty() ? std::vector<ChannelRole>{}
-                                                       : parse_packed(rule.packed_channels);
+            file.packed = rule.packed_channels.empty()
+                              ? std::vector<PackedChannel>{}
+                              : parse_packed_channels(rule.packed_channels);
             file.specificity = 0.85f;
             file.confidence = rule.weight * 0.85f;
             file.colorspace = rule.colorspace;
             file.rule_id = rule.id;
             file.evidence = "regex:" + rule.id;
-            file.profile_bonus = profile.profile_bonus;
-            trim_matched_tag(file, found.str());
+            file.rule_source = profile.id;
+            file.format = format_priority(fs::path(file.filename).extension().string());
+
+            // Drop the matched text from the stem so the residual still names the
+            // material rather than the whole file.
+            std::string residual = file.stem;
+            const std::string matched_text = found.str();
+            if (const std::size_t at = residual.find(matched_text); at != std::string::npos) {
+                residual.erase(at, matched_text.size());
+            }
+            trim_separators(residual);
+            if (residual.empty()) residual = file.stem;
+            file.residual_display = residual;
+            file.residual_key = normalize_name(residual).text;
             return true;
         }
     }
     return false;
-}
-
-/// Removes the trailing map tag from the token list, yielding the residual stem.
-void finalize_residual(ScannedFile& file) {
-    if (file.tokens.empty()) {
-        file.residual_key = strip_separators(fs::path(file.filename).stem().string());
-        file.residual_display = fs::path(file.filename).stem().string();
-        return;
-    }
-    // The residual keeps the original casing of the surviving tokens.
-    file.residual_display = display_stem(file.tokens, file.tokens.size());
-    file.residual_key = strip_separators(file.residual_display);
-}
-
-/// Drops trailing resolution tokens before role matching: the alias table is
-/// keyed on the token tail, so `diff_1k` only matches once `1k` is gone. The
-/// decoded pixel size is kept on the file for resolution-variant ordering.
-void strip_resolution_tokens(ScannedFile& file) {
-    while (!file.tokens.empty()) {
-        const int pixels = resolution_of_token(lower_copy(file.tokens.back()));
-        if (pixels == 0) break;
-        file.tokens.pop_back();
-        file.had_resolution = true;
-        file.resolution = std::max(file.resolution, pixels);
-    }
-}
-
-/// The same tokens can also sit in the middle (`brick_2k_basecolor`). Removing
-/// them after matching keeps the residual -- and therefore the set grouping --
-/// independent of the resolution, so one material shipped at 1k/2k/4k parses as
-/// a single set with resolution variants instead of one set per resolution.
-void strip_inner_resolution_tokens(ScannedFile& file) {
-    std::vector<std::string> kept;
-    kept.reserve(file.tokens.size());
-    for (auto& token : file.tokens) {
-        const int pixels = resolution_of_token(lower_copy(token));
-        if (pixels == 0) {
-            kept.push_back(std::move(token));
-            continue;
-        }
-        file.had_resolution = true;
-        file.resolution = std::max(file.resolution, pixels);
-    }
-    file.tokens = std::move(kept);
 }
 
 bool is_ignored_name(const std::string& lower_name) {
@@ -483,14 +265,31 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
     auto relativize = [&](const std::string& absolute_path) {
         std::error_code rel_ec;
         const auto rel = fs::relative(absolute_path, set.source_dir, rel_ec);
-        if (rel_ec || rel.empty()) return fs::path(absolute_path).filename().string();
-        return rel.string();
+        if (rel_ec || rel.empty()) return path_utf8(fs::path(absolute_path).filename());
+        return path_utf8(rel);
     };
 
+    // Order the files before binding: when a role has several candidates the
+    // first binding is the one `find(role)` returns, so the winner has to be
+    // decided here rather than by directory-scan order. Highest resolution
+    // first, then dedicated maps over packed maps, then the richer container
+    // format (EXR > TIFF > PNG > TGA > JPG), then confidence, then name.
+    std::vector<ScannedFile> ordered(group.files.begin(), group.files.end());
+    std::stable_sort(ordered.begin(), ordered.end(), [](const ScannedFile& a, const ScannedFile& b) {
+        if (a.role != b.role) return static_cast<int>(a.role) < static_cast<int>(b.role);
+        if (a.resolution != b.resolution) return a.resolution > b.resolution;
+        const bool a_packed = !a.packed.empty();
+        const bool b_packed = !b.packed.empty();
+        if (a_packed != b_packed) return !a_packed;
+        if (a.format != b.format) return a.format > b.format;
+        if (a.confidence != b.confidence) return a.confidence > b.confidence;
+        return a.filename < b.filename;
+    });
+
     // Expand packed maps into per-channel bindings.
-    for (const auto& file : group.files) {
+    for (const auto& file : ordered) {
         if (file.role == TextureRole::Unknown) continue;
-        if (!file.packed.empty()) {
+        if (!file.packed.empty() && options.split_packed_maps) {
             for (const auto& channel : file.packed) {
                 MapBinding binding;
                 binding.role = channel.role;
@@ -511,7 +310,7 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
         binding.path = file.path.string();
         binding.relative_path = relativize(binding.path);
         binding.colorspace = file.colorspace;
-        binding.confidence = std::min(1.0f, file.confidence + file.profile_bonus);
+        binding.confidence = file.confidence;
         binding.matched_rule = file.rule_id;
         binding.evidence = file.evidence;
         binding.resolution = file.resolution;
@@ -551,9 +350,15 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
             std::size_t j = i;
             while (j < set.maps.size() && set.maps[j].role == set.maps[i].role) ++j;
             const auto& primary = set.maps[i];
+            // Only genuine resolution variants are worth a warning. A packed map
+            // next to a dedicated one (`_arm_1k.jpg` beside `_rough_1k.exr`) is a
+            // different thing entirely and used to be reported as a variant.
             bool distinct = false;
             for (std::size_t k = i + 1; k < j; ++k) {
-                if (set.maps[k].relative_path != primary.relative_path) distinct = true;
+                if (set.maps[k].relative_path == primary.relative_path) continue;
+                if (set.maps[k].channel_mask != primary.channel_mask) continue;
+                if (set.maps[k].resolution == primary.resolution) continue;
+                distinct = true;
             }
             if (distinct) {
                 std::string line = "resolution-variant: " + std::string(to_string(primary.role)) +
@@ -579,7 +384,7 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
     // Unmatched files are reported rather than silently dropped.
     for (const auto& file : group.files) {
         if (file.role == TextureRole::Unknown) {
-            set.warnings.push_back("unmatched-file: " + file.relative);
+            set.warnings.push_back("unmatched-file: " + relativize(file.path.string()));
         }
     }
 
@@ -627,31 +432,26 @@ std::string make_set_id(const std::string& source_dir, const std::string& name) 
     return buffer;
 }
 
-std::string detect_profile_id(const std::vector<ScannedFile>& files) {
-    bool t_prefix = false;
-    bool dotted = false;
-    bool dashed = false;
-    bool pascal = false;
-    bool resolution = false;
+/// Factual attribution: which fallback rule file contributed, if any.
+///
+/// Earlier revisions *guessed a vendor* from layout hints (`T_` prefix -> fab,
+/// a resolution token -> polyhaven, dashes -> polygon, PascalCase -> gsg) and let
+/// that guess gate matching. Cosmetic conventions are not provenance, and the
+/// guess made one naming style look "supported" while silently dropping others.
+/// The keyword table is vendor-neutral, so nothing is inferred any more: this is
+/// either the id of the profile whose rule actually matched, "mixed", or
+/// "generic" when the keyword table did all the work.
+std::string detect_rule_source(const std::vector<ScannedFile>& files) {
+    std::string source;
     for (const auto& file : files) {
-        const std::string lower = lower_copy(file.filename);
-        if (lower.rfind("t_", 0) == 0) t_prefix = true;
-        if (file.filename.find('.') != std::string::npos) dotted = true;
-        if (file.filename.find('-') != std::string::npos) dashed = true;
-        if (file.had_resolution) resolution = true;
-        for (std::size_t i = 1; i < file.filename.size(); ++i) {
-            if (std::isupper(static_cast<unsigned char>(file.filename[i]))) {
-                pascal = true;
-                break;
-            }
+        if (file.rule_source.empty()) continue;
+        if (source.empty()) {
+            source = file.rule_source;
+        } else if (source != file.rule_source) {
+            return "mixed";
         }
     }
-    if (t_prefix) return "fab";
-    if (resolution) return "polyhaven";
-    if (dashed) return "polygon";
-    if (pascal) return "gsg";
-    if (dotted) return "polygon";
-    return "generic";
+    return source.empty() ? "generic" : source;
 }
 
 }  // namespace
@@ -740,21 +540,20 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
 
         ScannedFile file;
         file.path = path;
-        file.filename = path.filename().string();
-        file.stem = path.stem().string();
-        file.tokens = split_tokens(file.stem);
+        // Labels are UTF-8 so CJK map names match the keyword table; the I/O
+        // path below stays native (`std::ifstream` takes ANSI on Windows).
+        file.filename = path_utf8(path.filename());
+        file.stem = path_utf8(path.stem());
         file.colorspace = ColorSpace::Linear;
+        file.format = format_priority(path.extension().string());
 
-        strip_resolution_tokens(file);
-
-        // L1 first (O(1) hash lookups); L2 only if L1 misses.
-        if (!match_alias(file, "")) {
-            if (!match_regex(file, profiles_)) {
-                file.role = TextureRole::Unknown;
-            }
+        // Keyword table first (vendor-neutral); profile rules only as a fallback
+        // for layouts the table cannot describe.
+        if (!classify_keyword(file) && !match_regex(file, profiles_)) {
+            file.role = TextureRole::Unknown;
+            file.residual_display = file.stem;
+            file.residual_key = normalize_name(file.stem).text;
         }
-        strip_inner_resolution_tokens(file);
-        finalize_residual(file);
 
         GroupKey key;
         key.dir = path.parent_path().string();
@@ -770,7 +569,7 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
 
     // Attach profile attribution per group, then materialise sets.
     for (auto& [key, group] : groups) {
-        group.profile_id = detect_profile_id(group.files);
+        group.profile_id = detect_rule_source(group.files);
         // A group where every file failed role classification is not a material
         // set; report it as such instead of letting it fall through to the
         // low-confidence rejection (which used to hide whole non-latin folders).

@@ -10,6 +10,11 @@
 //   - auto_accept_confidence / max_files_per_set are actually wired up
 //   - one material shipped at 1k/2k/4k (token at either end of the name) parses
 //     as a single set whose primary map is the highest resolution
+//   - naming styles (polyhaven / gsg / fab / dashed / spaced) parse identically:
+//     matching is vendor-neutral, so none of them needs its own rule set
+//   - one channel shipped in several container formats resolves to the richest
+//     container (EXR > TIFF > PNG > TGA > JPG)
+//   - Chinese map names classify like English ones
 //
 // Only the 8-byte PNG signature is written: detection reads headers, not pixels.
 
@@ -118,22 +123,152 @@ int main() {
         }
     }
 
-    // ---- a fully unrecognized folder is reported, not silently dropped
+    // ---- Chinese map names are classified like English ones
     {
-        // CJK file names: the literal is UTF-8, so the path must be built through
-        // u8path / u8 literals -- a plain narrow fs::path would reinterpret these
-        // bytes as the ANSI code page on Windows and throw.
+        // The literal is UTF-8, so the path must be built from u8 / u8path -- a
+        // plain narrow fs::path would reinterpret these bytes as the ANSI code
+        // page on Windows and throw.
         const fs::path cjk = root / "cjk";
         fs::create_directories(cjk);
-        write_stub_png(cjk / fs::path(u8"wood_基础色.png"));
-        write_stub_png(cjk / fs::path(u8"wood_法线.png"));
+        write_stub_png(cjk / fs::path(u8"木纹_基础色.png"));
+        write_stub_png(cjk / fs::path(u8"木纹_法线.png"));
+        write_stub_png(cjk / fs::path(u8"木纹_粗糙度.png"));
+        auto report = sbp::detect_folder(root.string(), options);
+        check(report.ok(), "detect_folder handles Chinese map names");
+        if (report.ok()) {
+            const sbp::MaterialSet* cjk_set = find_by_dir(report.value(), cjk);
+            check(cjk_set != nullptr, "a Chinese-named folder produces a material set");
+            if (cjk_set != nullptr) {
+                // Set names are UTF-8 now, and /utf-8 makes this literal the very
+                // same bytes (a u8 literal would be char8_t and not comparable).
+                check(cjk_set->name == std::string("木纹"),
+                      "the Chinese asset name becomes the set name");
+                check(cjk_set->maps.size() == 3, "all three Chinese maps are bound");
+                check(count_role(*cjk_set, sbp::TextureRole::BaseColor) == 1,
+                      "基础色 binds as base colour");
+                check(count_role(*cjk_set, sbp::TextureRole::Normal) == 1, "法线 binds as normal");
+                check(count_role(*cjk_set, sbp::TextureRole::Roughness) == 1,
+                      "粗糙度 binds as roughness");
+            }
+        }
+    }
+
+    // ---- a folder with nothing recognizable is still reported, not dropped
+    {
+        const fs::path junk = root / "junk";
+        fs::create_directories(junk);
+        write_stub_png(junk / "aaa_bbb.png");
+        write_stub_png(junk / "ccc_ddd.png");
         auto report = sbp::detect_folder(root.string(), options);
         check(report.ok(), "detect_folder tolerates unclassifiable names");
         if (report.ok()) {
-            check(find_by_dir(report.value(), cjk) == nullptr,
+            check(find_by_dir(report.value(), junk) == nullptr,
                   "an unclassifiable folder produces no material set");
             check(has_warning(report.value().warnings, "unrecognized-group"),
                   "an unclassifiable folder is reported as unrecognized-group");
+        }
+    }
+
+    // ---- naming styles are cosmetic: every vendor convention parses the same
+    //
+    // The matcher used to *guess* a vendor from layout hints and let that guess
+    // gate matching, so a style it did not guess fell through to Unknown. These
+    // five folders spell the same four maps five different ways; all of them have
+    // to produce one set with the same four roles bound.
+    {
+        struct StyleCase {
+            const char* label;
+            std::vector<std::string> files;
+            const char* expected_name;
+        };
+        const std::vector<StyleCase> styles = {
+            {"polyhaven-style",
+             {"plank_diff_1k.jpg", "plank_nor_gl_1k.exr", "plank_rough_1k.exr", "plank_metal_1k.exr"},
+             "plank"},
+            {"gsg-style",
+             {"PlankBaseColor.png", "PlankNormal.png", "PlankRoughness.png", "PlankMetallic.png"},
+             "Plank"},
+            {"fab-style",
+             {"T_Plank_BC_4K.png", "T_Plank_N_4K.png", "T_Plank_R_4K.png", "T_Plank_M_4K.png"},
+             "T_Plank"},
+            {"dashed-style",
+             {"plank-base-color.png", "plank-normal.png", "plank-roughness.png", "plank-metalness.png"},
+             "plank"},
+            {"spaced-style",
+             {"plank base color.png", "plank normal.png", "plank roughness.png", "plank metallic.png"},
+             "plank"},
+        };
+
+        for (const auto& style : styles) {
+            const fs::path dir = root / style.label;
+            make_dir(dir, style.files);
+            auto report = sbp::detect_folder(root.string(), options);
+            const std::string label = std::string("naming style ") + style.label;
+            check(report.ok(), label + " detects");
+            if (!report.ok()) continue;
+
+            const sbp::MaterialSet* set = find_by_dir(report.value(), dir);
+            check(set != nullptr, label + " yields one set");
+            if (set == nullptr) continue;
+
+            check(set->maps.size() == 4, label + " binds four maps");
+            check(set->name == style.expected_name,
+                  label + " keeps the asset name as '" + style.expected_name + "' (got '" + set->name +
+                      "')");
+            check(count_role(*set, sbp::TextureRole::BaseColor) == 1, label + " binds a base colour");
+            check(count_role(*set, sbp::TextureRole::Normal) == 1, label + " binds a normal");
+            check(count_role(*set, sbp::TextureRole::Roughness) == 1, label + " binds a roughness");
+            check(count_role(*set, sbp::TextureRole::Metallic) == 1, label + " binds a metallic");
+            // No vendor is inferred any more: the keyword table did the work.
+            check(set->profile_id == "generic", label + " needs no vendor profile");
+        }
+    }
+
+    // ---- one channel in several container formats: the richest wins
+    {
+        const fs::path multi = root / "multi_format";
+        make_dir(multi, {"wood_albedo.exr", "wood_albedo.png", "wood_albedo.tga", "wood_albedo.jpg",
+                         "wood_normal.png", "wood_roughness.png"});
+        auto report = sbp::detect_folder(root.string(), options);
+        check(report.ok(), "mixed-format detection succeeds");
+        if (report.ok()) {
+            const sbp::MaterialSet* set = find_by_dir(report.value(), multi);
+            check(set != nullptr, "mixed-format folder yields one set");
+            if (set != nullptr) {
+                const sbp::MapBinding* base = set->find(sbp::TextureRole::BaseColor);
+                check(base != nullptr, "mixed-format set binds a base colour");
+                if (base != nullptr) {
+                    // EXR beats PNG beats TGA beats JPG: lossless precision first.
+                    check(base->relative_path.size() > 3 &&
+                              base->relative_path.compare(base->relative_path.size() - 3, 3, "exr") == 0,
+                          "the EXR wins over png/tga/jpg (got " + base->relative_path + ")");
+                }
+                check(count_role(*set, sbp::TextureRole::BaseColor) == 4,
+                      "the losing formats stay as alternates");
+            }
+        }
+    }
+
+    // ---- mixed styles and mixed resolutions in one folder
+    {
+        const fs::path mixed = root / "mixed_style";
+        make_dir(mixed, {"Rock-1K-BaseColor.png", "Rock-2K-BaseColor.png", "Rock_N_4K.png",
+                         "rock_roughness_2k.exr"});
+        auto report = sbp::detect_folder(root.string(), options);
+        check(report.ok(), "mixed style + resolution detection succeeds");
+        if (report.ok()) {
+            const sbp::MaterialSet* set = find_by_dir(report.value(), mixed);
+            check(set != nullptr, "mixed style folder yields one set");
+            if (set != nullptr) {
+                const sbp::MapBinding* base = set->find(sbp::TextureRole::BaseColor);
+                check(base != nullptr, "mixed style set binds a base colour");
+                if (base != nullptr) {
+                    check(base->resolution == 2048, "the highest resolution wins across styles");
+                }
+                check(count_role(*set, sbp::TextureRole::Normal) == 1, "the fab-style normal is bound");
+                check(count_role(*set, sbp::TextureRole::Roughness) == 1,
+                      "the dashed-style roughness is bound");
+            }
         }
     }
 

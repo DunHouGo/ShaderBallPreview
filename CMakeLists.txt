@@ -143,10 +143,12 @@ find_package(Threads REQUIRED)
 
 add_library(sbp_core STATIC
     src/core/api.cpp
+    src/core/paths.cpp
     src/core/log.cpp
     src/core/version.cpp
     src/pbr/detector.cpp
     src/pbr/material.cpp
+    src/pbr/name_match.cpp
     src/pbr/profile.cpp
     src/pbr/serializer.cpp
     src/render/backend_registry.cpp

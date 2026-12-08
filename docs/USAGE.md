@@ -60,7 +60,7 @@ sbp version               版本与构建信息
 
 | 选项 | 说明 |
 |------|------|
-| `--profile <id>` | 只用指定方言（gsg / polyhaven / fab / polygon / generic） |
+| `--profile <id>` | 只用指定的**回退**规则集（`generic` / `gsg` / `polyhaven` / `fab` / `polygon`）；关键字表始终生效，不需要它 |
 | `--max-depth <n>` | 递归深度，`0..64`（默认 3；`0` = 只扫根目录） |
 | `--refresh` | 忽略已有侧车，强制重新识别并覆盖 |
 | `--no-cache` | 不读也不写侧车（纯内存识别，适合校验规则） |
@@ -72,8 +72,12 @@ sbp version               版本与构建信息
 1. 递归扫描（`max_depth=3`，可用 `--max-depth` 调整），按扩展名白名单过滤，再做魔数校验（防止把改名的非图片当贴图）。
    超出深度的目录不会被静默丢弃：报告会给出 `depth-truncated` 与 `depth-skipped: <dir>`，
    `--json` 的 `stats.directories_depth_limited` 是计数。
-2. 剥离尾部分辨率 token（`1k/2k/4k/8k/16k/512…8192`，**大小写不敏感**，`_4K` 与 `_4k` 等价）→ 从尾部 1–3 个 token 组合查别名表（O(1)），未命中才走 profile 正则；正则命中时同样会剥掉地图标记再取残干。
-3. 以"去掉地图标记后的残干"聚类成套；同一角色多文件时专用图优先，打包图（ARM/ORM/RMA）按通道展开。聚类键含父目录，**不同子目录的同名套图各自成一套**。
+2. 归一化名字（分隔符、大小写、`1k`/`2048px` 分辨率 token、UDIM、`T`/`map`/`gl` 等噪声 token 全部抹平）
+   后查**厂商无关的关键字表**：整 token 边界匹配，多命中时"靠后的赢、同样靠后取更长"，单字母代码
+   `n/r/m/h/bc` 只在名字尾部出现时生效。关键字表未命中时才走 `profiles/*.json` 的正则回退。
+3. 以"去掉地图标记后的残干"聚类成套；同一角色多文件时按 `分辨率 → 专用图优先于打包图 →
+   容器格式（EXR > TIFF > PNG > TGA > JPG）→ 置信度 → 路径` 选出主贴图，打包图（ARM/ORM/RMA）
+   按通道展开。聚类键含父目录，**不同子目录的同名套图各自成一套**。
 4. 计算置信度：`≥ auto_accept_confidence(0.85)` 直接接受，`0.60–0.85` 接受并写 `low-confidence-set`，`<0.60` 拒绝。
    组内所有文件都未识别出角色时，报告 `unrecognized-group: <name> (<n> file(s) in <dir>)` 而不是静默消失。
 5. 写侧车（原子 rename），内含每张贴图的 `size + mtime_ns + hash64`。
@@ -480,7 +484,10 @@ cmake --preset macos-release
 A：先看控制台是否有 `texture-unreadable`——若 EXR 未被解码，法线会退化为置换凹凸。若素材是 DWAA/DWAB，需启用 OpenEXR 后重试（§8）。若法线图本身起伏很小（如平板木材 ±0.07），属于素材特征，可调 `--normal-strength 2.0` 观察。
 
 **Q：贴图被识别成两套？**
-A：分辨率 token 未落在末尾（如 `2048_brick_albedo.png`）。命名规范要求分辨率在尾部，或直接 `--profile` 限定方言后重试。
+A：先看该文件的 `matched_rule`：`keyword:<词>` 说明关键字表命中，`regex:<规则>` 说明走的是回退规则。
+分辨率 token 在名字任意位置都能被识别（`2048_brick_albedo.png`、`brick_2k_basecolor.jpg` 均可），
+所以裂套通常来自"残干不同"——例如 `T_Brick_BaseColor` 与 `Brick_BaseColor` 的残干分别是
+`T_Brick` 与 `Brick`，会被当成两套（`T_` 是 UE 的贴图前缀，不参与归一化）。
 
 **Q：同一张贴图出现两次绑定？**
 A：专用图与打包图并存（如 `rough.exr` + `arm.jpg`）是设计行为，前者为主、后者为备；渲染器取第一个可读的。

@@ -25,7 +25,7 @@ sbp detect examples/plank_flooring_04
 预期输出：
 
 ```
-plank_flooring_04  [polyhaven]  conf=1.00  MetallicRoughness
+plank_flooring_04  [generic]  conf=1.00  MetallicRoughness
     BaseColor          plank_flooring_04_diff_1k.jpg   Srgb    1.00  alias:diff
     Metallic           plank_flooring_04_arm_1k.jpg    Linear  0.95  alias:arm
     Roughness          plank_flooring_04_rough_1k.exr  Linear  1.00  alias:rough

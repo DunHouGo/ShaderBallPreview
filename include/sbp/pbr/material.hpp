@@ -76,7 +76,10 @@ struct MaterialSet {
     MaterialModel model = MaterialModel::MetallicRoughness;
     std::vector<MapBinding> maps;
     std::vector<std::string> warnings;   // low confidence, missing required maps, ...
-    std::string profile_id;              // gsg | polygon | polyhaven | fab | generic
+    /// Which fallback rule file contributed, if any: `generic` means the
+    /// vendor-neutral keyword table did all the work, `mixed` means several rule
+    /// files matched. This is attribution, not a vendor guess.
+    std::string profile_id;
     float confidence = 0.0f;             // aggregate set confidence
     std::string sidecar_path;            // <name>.pbr.json when cached
     std::int64_t detected_at_epoch = 0;

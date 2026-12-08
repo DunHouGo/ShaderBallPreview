@@ -105,7 +105,9 @@ int main() {
 
     const sbp::MaterialSet& set = report.value().sets.front();
     check(set.name == "plank_flooring_04", "set name strips map + resolution tokens");
-    check(set.profile_id == "polyhaven", "profile attributed to polyhaven");
+    // The keyword table is vendor-neutral, so no vendor is inferred from the
+    // filename layout any more; "generic" means no fallback rule was needed.
+    check(set.profile_id == "generic", "keyword matching needs no vendor profile");
     check(set.confidence >= 0.85f, "set confidence is above the auto-accept threshold");
     check(set.find(sbp::TextureRole::BaseColor) != nullptr, "BaseColor bound");
     check(set.find(sbp::TextureRole::Normal) != nullptr, "Normal bound");

@@ -14,7 +14,7 @@
 | # | 目标 | 可验证形式 |
 |---|------|-----------|
 | G1 | 一条命令把 PBR 贴图目录渲染成材质球预览图 | `sbp render <dir> --out a.png` 退出码 0 且产出可解码 PNG |
-| G2 | 自动识别 gsg / polygon / polyhaven / fab 四类套图命名 | 标注语料上贴图级角色准确率 ≥ 95% |
+| G2 | 自动识别主流套图命名（PascalCase / `<asset>_<map>_<res>` / UE 单字母代码 / 分隔符混用 / 中文），厂商无关 | 标注语料上贴图级角色准确率 ≥ 95% |
 | G3 | 识别结果以 `<set>.pbr.json` 落盘，二次运行零重复识别 | 侧车命中时检测耗时 ≤ 0.3 ms/套，且不重新求值规则 |
 | G4 | GPU 优先渲染，无可用设备时可靠降级 | 后端选择记录 `backend` 与 `fell_back`，CI 无 GPU 仍能出图 |
 | G5 | 批量生成，失败不中断 | 1000 套输入产出 1000 条结果条目，`continue_on_error` 生效 |
@@ -37,7 +37,8 @@
 
 ### 1.3.1 设计原则
 
-1. **识别是数据，不是代码。** 新厂商方言通过 `profiles/*.json` 扩展，不改 C++。
+1. **识别是数据，不是代码。** 主路径是一张厂商无关的关键字表（`src/pbr/name_match.cpp`）；
+   关键字表也覆盖不了的奇特布局，再加 `profiles/*.json` 回退规则，同样不改 C++。
 2. **缓存必须自证新鲜。** 侧车文件内嵌贴图指纹（size + mtime + hash64），过期即重识别。
 3. **三条入口共享一份语义。** CLI、Python、MCP 全部走 `include/sbp/api.hpp`，禁止平行实现。
 4. **GPU 是快路径，不是唯一路径。** CPU 后端必须能出图，否则 CI 与服务器场景失效。
@@ -103,7 +104,7 @@ ShaderBallPreview/
 │   └── mcp/                    # stdio JSON-RPC MCP 服务器
 ├── shaders/glsl/               # pbr.vert/frag、prefilter.comp、tonemap.frag
 ├── bindings/python/            # pybind11 模块 + pyproject.toml + pytest
-├── profiles/                   # gsg / polygon / polyhaven / fab / generic（数据驱动）
+├── profiles/                   # 回退规则（JSON，仅在关键字表未覆盖时才需要）
 ├── assets/envmaps/             # 内置中性影棚 HDRI（约 1 MB，KTX2 压缩）
 ├── tests/{unit,integration,data}   # 单测、端到端、标注语料
 ├── bench/{micro,e2e,baseline}  # 微基准、端到端脚本、性能基线 JSON
@@ -127,7 +128,7 @@ ShaderBallPreview/
 |------|------|---------|---------|
 | `core` | 错误模型、日志、计时、线程池、文件扫描 | `Result<T>`、`Error`、`ScopedTimer` | 不感知 PBR 语义 |
 | `pbr.model` | 规范角色枚举、材质模型、色彩空间 | `TextureRole`、`MaterialSet`、`MapBinding` | 不读文件 |
-| `pbr.profile` | 方言描述：规则表、别名、布局提示 | `NamingProfile`、`RoleRule` | 不扫描目录 |
+| `pbr.profile` | 回退规则描述：规则表与打包通道 | `NamingProfile`、`RoleRule` | 不扫描目录 |
 | `pbr.detect` | 文件名切分、规则求值、集合聚类、置信度 | `Detector`、`DetectReport` | 不做图像解码 |
 | `pbr.serialize` | `.pbr.json` 读写、指纹、版本兼容 | `write_sidecar`、`read_sidecar` | 不推断角色 |
 | `render.backend` | 后端抽象、设备选择、降级 | `IRenderBackend`、`BackendSelection` | 不含业务规则 |
@@ -191,20 +192,20 @@ ShaderBallPreview/
     "id": "b3f1c2a4e5d60789",
     "name": "rock_boulder_02",
     "source_dir": "/libs/polyhaven/rock_boulder_02",
-    "profile": "polyhaven",
+    "profile": "generic",
     "model": "MetallicRoughness",
     "confidence": 0.94,
     "required_coverage": 1.0
   },
   "maps": [
     { "role": "BaseColor", "path": "textures/rock_boulder_02_diff_4k.jpg",
-      "colorspace": "Srgb", "confidence": 0.98, "rule": "polyhaven.diff",
+      "colorspace": "Srgb", "confidence": 1.00, "rule": "keyword:diff",
       "channel": "RGB", "evidence": "token:diff" },
     { "role": "Roughness", "path": "textures/rock_boulder_02_arm_4k.jpg",
-      "colorspace": "Linear", "confidence": 0.95, "rule": "polyhaven.arm",
+      "colorspace": "Linear", "confidence": 0.95, "rule": "keyword:arm",
       "channel": "G", "evidence": "packed:arm" },
     { "role": "Normal", "path": "textures/rock_boulder_02_nor_gl_4k.jpg",
-      "colorspace": "Raw", "confidence": 0.98, "rule": "polyhaven.nor_gl",
+      "colorspace": "Raw", "confidence": 1.00, "rule": "keyword:norgl (opengl)",
       "normal_convention": "opengl" }
   ],
   "warnings": [],
@@ -282,7 +283,7 @@ MaterialSet ──┬─> 纹理解码(角色→色彩空间, mip, 打包通道�
 ```python
 import sbp
 
-sets = sbp.detect("libs/", profiles=["polyhaven", "fab"], refresh=False)
+sets = sbp.detect("libs/", refresh=False)   # 关键字表默认全开，无需指定厂商方言
 print(len(sets), sets[0].name, sets[0].confidence)
 
 sbp.render(sets[0], out="preview.png", width=512, height=512, spp=64)
@@ -322,7 +323,7 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 |------|------|------|
 | `sbp_version` | — | `{version, git_sha, build_type, backends[]}` |
 | `sbp_list_backends` | — | `{backends:[{name, is_gpu, device}]}` |
-| `sbp_detect_materials` | `{path, profiles?, refresh?, max_depth?}` | `{sets:[...], stats:{files, sets, sidecar_hits, elapsed_ms}}` |
+| `sbp_detect_materials` | `{path, profiles? (仅回退规则), refresh?, max_depth?}` | `{sets:[...], stats:{files, sets, sidecar_hits, elapsed_ms}}` |
 | `sbp_read_pbr_config` | `{path}` | `{material_set}` |
 | `sbp_write_pbr_config` | `{path, material_set}` | `{ok, path}` |
 | `sbp_render_preview` | `{path \| set_id, out, width?, height?, spp?, backend?}` | `{out, stats:{backend, gpu_ms, samples}}` |
@@ -341,7 +342,7 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 | 里程碑 | 状态 | 证据 |
 |--------|------|------|
 | M0 | 完成 | 两平台构建配置、CI、API 契约、CTest 通过 |
-| M1 | 完成 | `sbp detect` 在 `examples/plank_flooring_04`（Poly Haven 1K）上识别 8 条绑定，profile=polyhaven，conf=1.00；侧车命中 0.68 ms/套（冷 20 ms/套） |
+| M1 | 完成 | `sbp detect` 在 `examples/plank_flooring_04`（Poly Haven 1K）上识别 8 条绑定，conf=1.00；侧车命中 0.68 ms/套（冷 20 ms/套）。**注**：当时报告的 `profile=polyhaven` 是厂商猜测，已按 M1.5 的厂商无关匹配移除，现为 `generic` |
 | M2 | 完成（macOS） | Metal GPU 后端：512²/16spp **7.8 ms**、512²/64spp **17.9 ms**（预算 120 ms）、1024²/32spp 19.1 ms；CPU 参考实现 512²/16spp 29–110 ms；一致性 PSNR 41–67 dB；GPU 初始化失败自动降级 CPU（`fell_back` + `fallback_reason`），`SBP_DISABLE_GPU=1` 可强制走 CPU。Windows GPU（D3D12）：512²/16spp **5.0 ms**、256²/36spp 3.6 ms、1024²/64spp 16.8 ms，与 CPU 的 PSNR ≥ 41 dB（无贴图场景逐字节一致） |
 | M2.1 | 完成 | EXR 两级解码：内置 tinyexr（无依赖，NONE/RLE/ZIP/ZIPS/PIZ/PXR24）+ 可选 OpenEXR（DWAA/DWAB）；tiled、Y 通道、EXR 输出（fp32/ZIP） |
 | M2.2 | 完成（macOS） | 读取 PNG/JPG/BMP/TGA/PSD/GIF/HDR/TIFF/EXR；TIFF 内置解码（条带/瓦片、NONE/LZW/Deflate/PackBits、8/16-bit、float32、Predictor 2、灰度/RGB/调色板），LZW 用 libtiff 生成的大图交叉验证；KTX2 仍未覆盖 |
@@ -388,7 +389,7 @@ M0 ─> M1 ──┬─> M2 ─> M3 ─┐
 
 | ID | 验收项 | 判定方式 |
 |----|--------|---------|
-| A1 | 四类方言识别 | 语料中 gsg/polygon/polyhaven/fab 各 50 套，逐角色比对，准确率 ≥ 95%，误报率 ≤ 2% |
+| A1 | 五类命名形态识别 | 语料中 PascalCase / `<asset>_<map>_<res>` / UE 单字母 / 分隔符混用 / 中文 各 50 套，逐角色比对，准确率 ≥ 95%，误报率 ≤ 2% |
 | A2 | 打包图拆分 | `arm/orm/rma` 正确拆为 AO/Roughness/Metallic 三条绑定且通道正确，20 例全对 |
 | A3 | 法线约定 | `_dx/_directx` → `directx`；`_gl/_ogl` 或无标记 → `opengl`，20 例全对 |
 | A4 | 侧车往返 | 写→读→再写，JSON 语义等价且字段顺序稳定；`schema_version` 升级路径有测试 |
@@ -473,7 +474,7 @@ M5 需在 H-B（RTX 3060）与 H-C（CI 4 vCPU）上补齐跨平台行；本表�
 |------|------|------|------|
 | MoltenVK 在 macOS 上的驱动差异导致图差异 | 跨平台一致性不达标 | 中 | golden 测试 + PSNR 门禁；差异集中在预过滤时改用 CPU 预算 mip |
 | `std::regex` 回溯导致检测超时 | 3 ms/套预算失效 | 中 | 热路径用 token 哈希，正则仅作结构层且带超时；M5 评估换 RE2 |
-| 打包图通道顺序厂商不一致 | 粗糙度/金属度错位 | 高 | profile 显式声明 `packed_channels`；RMA 变体在解码期重排；语料覆盖 |
+| 打包图通道顺序因命名而异 | 粗糙度/金属度错位 | 高 | `arm`/`orm`/`rma`/`mrao` 各自声明通道顺序；解码期按 `channel_mask` 采样；语料覆盖 |
 | 4K 贴图显存超预算 | 批量 OOM | 中 | 默认 2K 上限 + 上传前降采样；`max_in_flight` 限流 |
 | 侧车被手工改坏 | 渲染异常 | 中 | 读取做 schema 校验；非法则降级为重新识别并备份原文件为 `.bak` |
 | 中文/Unicode 路径 | 文件扫描失败 | 中 | 统一用 `std::filesystem::path`；Windows 侧 `u8path` + 短路径回退测试 |

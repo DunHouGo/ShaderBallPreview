@@ -28,6 +28,7 @@
 #endif
 
 #include "sbp/core/log.hpp"
+#include "sbp/core/paths.hpp"
 #include "sbp/pbr/serializer.hpp"
 
 namespace fs = std::filesystem;
@@ -46,10 +47,12 @@ std::string format_name(const std::string& pattern, const MaterialSet& set,
             pos += value.size();
         }
     };
-    replace_all("{set_name}", set.name.empty() ? "material" : set.name);
+    // The set name is UTF-8 (it may come from a CJK folder) but the result is a
+    // native path handed to std::ofstream, which takes ANSI on Windows.
+    replace_all("{set_name}", set.name.empty() ? "material" : utf8_to_native(set.name));
     replace_all("{w}", std::to_string(settings.width));
     replace_all("{h}", std::to_string(settings.height));
-    replace_all("{profile}", set.profile_id.empty() ? "generic" : set.profile_id);
+    replace_all("{profile}", set.profile_id.empty() ? "generic" : utf8_to_native(set.profile_id));
     return out;
 }
 

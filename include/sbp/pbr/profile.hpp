@@ -31,7 +31,9 @@ struct RoleRule {
 
 /// A vendor dialect: how one marketplace/author names its texture sets.
 struct NamingProfile {
-    std::string id;                 // "gsg" | "polygon" | "polyhaven" | "fab" | "generic"
+    /// Rule-file id. Fallback only: the keyword table in `name_match.hpp` runs
+    /// first and needs no profile, so these never gate which names may match.
+    std::string id;
     std::string display_name;
     int priority = 0;               // profile-level tie-break when two profiles match equally
     std::string layout_hint;        // e.g. "textures/<asset>_<map>_<res>.ext"
