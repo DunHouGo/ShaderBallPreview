@@ -13,8 +13,10 @@
 
 #include "sbp/api.hpp"
 #include "sbp/render/image_io.hpp"
+#include "test_scratch.hpp"
 
 namespace fs = std::filesystem;
+using sbp::test::scratch_dir;
 
 namespace {
 
@@ -123,7 +125,7 @@ int main() {
     check(packed_bindings >= 3, "ARM map expands into three channel bindings");
 
     // ---- sidecar roundtrip
-    const fs::path tmp = fs::temp_directory_path() / "sbp_pipeline_test";
+    const fs::path tmp = scratch_dir("sbp_pipeline_test");
     std::error_code ec;
     fs::remove_all(tmp, ec);
     fs::create_directories(tmp, ec);
@@ -381,7 +383,7 @@ int main() {
             det_selection.allow_cpu_fallback = name == "cpu";
             std::vector<std::uint64_t> hashes;
             bool ok = true;
-            const fs::path det_tmp = fs::temp_directory_path() / "sbp_determinism";
+            const fs::path det_tmp = scratch_dir("sbp_determinism");
             std::error_code det_ec;
             fs::create_directories(det_tmp, det_ec);
             for (int run = 0; run < 10; ++run) {

@@ -13,8 +13,10 @@
 
 #include "sbp/render/preset.hpp"
 #include "sbp/render/settings_io.hpp"
+#include "test_scratch.hpp"
 
 namespace fs = std::filesystem;
+using sbp::test::scratch_dir;
 
 namespace {
 
@@ -54,7 +56,7 @@ sbp::RenderSettings sample_settings() {
 }  // namespace
 
 int main() {
-    const fs::path root = fs::temp_directory_path() / "sbp_preset_test";
+    const fs::path root = scratch_dir("sbp_preset_test");
     std::error_code ec;
     fs::remove_all(root, ec);
 

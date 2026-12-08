@@ -9,8 +9,10 @@
 #include <string>
 
 #include "sbp/render/settings_io.hpp"
+#include "test_scratch.hpp"
 
 namespace fs = std::filesystem;
+using sbp::test::scratch_file;
 
 namespace {
 
@@ -139,7 +141,7 @@ int main() {
 
     // ---- file roundtrip
     {
-        const fs::path path = fs::temp_directory_path() / "sbp_settings_test.json";
+        const fs::path path = scratch_file("sbp_settings_test.json");
         check(sbp::save_settings_file(source, path.string()).ok(), "settings file is written");
         auto loaded = sbp::load_settings_file(path.string());
         check(loaded.ok(), "settings file is read back");

@@ -15,8 +15,10 @@
 
 #include "sbp/render/backend.hpp"
 #include "sbp/render/image_io.hpp"
+#include "test_scratch.hpp"
 
 namespace fs = std::filesystem;
+using sbp::test::scratch_file;
 
 namespace {
 
@@ -109,7 +111,7 @@ int main() {
 
     // ---- rejection paths must be errors, not silent garbage
     {
-        const fs::path bad = fs::temp_directory_path() / "sbp_bad.tiff";
+        const fs::path bad = scratch_file("sbp_bad.tiff");
         std::FILE* fh = std::fopen(bad.string().c_str(), "wb");
         if (fh != nullptr) {
             const char junk[] = "II\x2a\x00\xff\xff\xff\x7f";
@@ -136,7 +138,7 @@ int main() {
             image.pixels[i + 2] = 128;
             image.pixels[i + 3] = 255;
         }
-        const fs::path exr = fs::temp_directory_path() / "sbp_roundtrip.exr";
+        const fs::path exr = scratch_file("sbp_roundtrip.exr");
         auto written = sbp::write_image(image, exr.string());
         check(written.ok(), "EXR output is written by the built-in encoder");
 

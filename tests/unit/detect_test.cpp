@@ -25,8 +25,10 @@
 #include <vector>
 
 #include "sbp/api.hpp"
+#include "test_scratch.hpp"
 
 namespace fs = std::filesystem;
+using sbp::test::scratch_dir;
 
 namespace {
 
@@ -91,7 +93,7 @@ std::size_t count_role(const sbp::MaterialSet& set, sbp::TextureRole role) {
 }  // namespace
 
 int main() {
-    const fs::path root = fs::temp_directory_path() / "sbp_detect_test";
+    const fs::path root = scratch_dir("sbp_detect_test");
     std::error_code ec;
     fs::remove_all(root, ec);
     fs::create_directories(root, ec);

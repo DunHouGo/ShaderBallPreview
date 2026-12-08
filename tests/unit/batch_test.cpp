@@ -14,8 +14,10 @@
 #include <vector>
 
 #include "sbp/api.hpp"
+#include "test_scratch.hpp"
 
 namespace fs = std::filesystem;
+using sbp::test::scratch_dir;
 
 namespace {
 
@@ -59,7 +61,7 @@ struct ProgressLog {
 }  // namespace
 
 int main() {
-    const fs::path work = fs::temp_directory_path() / "sbp_batch_test";
+    const fs::path work = scratch_dir("sbp_batch_test");
     std::error_code ec;
     fs::remove_all(work, ec);
     fs::create_directories(work / "out", ec);
