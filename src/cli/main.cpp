@@ -553,12 +553,22 @@ bool load_material(const Args& args, sbp::MaterialSet& set, std::string& error) 
         error = "no material set detected in " + path;
         return false;
     }
+    // Prefer the set whose name matches the directory; otherwise take the
+    // highest-confidence set. Cache-pass sets are pushed first, so a stale
+    // low-confidence sidecar must not shadow a fresh full re-detection.
     set = report.value().sets.front();
     const std::string dir_name = fs::path(path).filename().string();
+    bool matched_name = false;
     for (auto& candidate : report.value().sets) {
         if (candidate.name == dir_name || candidate.source_dir == path) {
             set = candidate;
+            matched_name = true;
             break;
+        }
+    }
+    if (!matched_name) {
+        for (auto& candidate : report.value().sets) {
+            if (candidate.confidence > set.confidence) set = candidate;
         }
     }
     return true;

@@ -611,6 +611,12 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
 
     // ---- cache pass: trust fresh sidecars and skip re-detection for their files
     std::set<std::string> consumed;
+    // Set names already owned by a fresh sidecar and that sidecar's confidence.
+    // A re-detected fragment (files the sidecar does not cover) may only take
+    // over the name when it is strictly better, so render-time leftovers cannot
+    // clobber a fuller sidecar while a fuller re-detection can still heal a
+    // stale low-confidence one.
+    std::map<std::string, float> claimed_names;
     if (options_.cache == CachePolicy::Prefer) {
         std::map<std::string, std::vector<fs::path>> sidecars_by_dir;
         for (const auto& file : files) {
@@ -640,6 +646,7 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
                 for (const auto& binding : set.maps) {
                     consumed.insert(fs::path(binding.path).lexically_normal().string());
                 }
+                if (!set.name.empty()) claimed_names.insert_or_assign(set.name, set.confidence);
                 ++report.stats.sidecar_hits;
                 report.sets.push_back(std::move(set));
             }
@@ -710,7 +717,12 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
             continue;
         }
 
-        if (options_.cache != CachePolicy::Disabled) {
+        // A fresh sidecar may already own this set name; only clobber it when
+        // this re-detection is strictly more confident (heals stale subsets,
+        // blocks render-time leftovers from degrading a fuller sidecar).
+        const auto claimed = claimed_names.find(set.name);
+        if (options_.cache != CachePolicy::Disabled &&
+            (claimed == claimed_names.end() || set.confidence > claimed->second)) {
             auto wrote = write_sidecar(set);
             if (wrote.ok()) {
                 set.sidecar_path = wrote.value();
@@ -735,12 +747,18 @@ Result<MaterialSet> Detector::detect_set(const fs::path& dir) const {
     if (report.value().sets.empty()) {
         return make_error(ErrorCode::NotFound, "no material set detected", dir.string());
     }
-    // Prefer the set whose name matches the directory name.
+    // Prefer the set whose name matches the directory name; otherwise take the
+    // highest-confidence set. Cache-pass sets are pushed first, so a stale
+    // low-confidence sidecar must not shadow a fresh full re-detection.
     const std::string dir_name = dir.filename().string();
     for (auto& set : report.value().sets) {
         if (set.name == dir_name) return set;
     }
-    return report.value().sets.front();
+    const MaterialSet* best = &report.value().sets.front();
+    for (const auto& set : report.value().sets) {
+        if (set.confidence > best->confidence) best = &set;
+    }
+    return *best;
 }
 
 Result<MaterialSet> Detector::override_role(MaterialSet set, TextureRole role,
