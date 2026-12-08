@@ -509,8 +509,11 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
     const V3 bg = backdrop(p, pixel_dir);
     if (fade > 0.0f) display = mixv(display, bg, fade);
 
-    // Transparent output keeps straight alpha; opaque output is composited.
+    // Transparent output keeps straight alpha; opaque output composites the
+    // backdrop into RGB and advertises alpha=1. Emitting the coverage alpha
+    // there makes the UI blend the edge pixels against its dark stage colour a
+    // second time (dark fringe at the silhouette).
     if (p.background != 0) display = mixv(bg, display, alpha);
-
-    out_tex.write(float4(sat(display.x), sat(display.y), sat(display.z), alpha), gid);
+    const float out_alpha = (p.background == 0) ? alpha : 1.0f;
+    out_tex.write(float4(sat(display.x), sat(display.y), sat(display.z), out_alpha), gid);
 }

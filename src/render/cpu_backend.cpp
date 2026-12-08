@@ -556,10 +556,16 @@ public:
             if (settings.background != BgMode::Transparent) {
                 display = mixv(bg_display, display, alpha);
             }
+            // Transparent output keeps straight alpha; opaque output composites
+            // the backdrop into RGB and advertises alpha=1 - emitting coverage
+            // alpha re-darkens the silhouette wherever the consumer blends
+            // again (GUI stage, PNG viewers).
+            const float out_alpha =
+                settings.background == BgMode::Transparent ? alpha : 1.0f;
             out[0] = static_cast<unsigned char>(clampf(display.x, 0.0f, 1.0f) * 255.0f + 0.5f);
             out[1] = static_cast<unsigned char>(clampf(display.y, 0.0f, 1.0f) * 255.0f + 0.5f);
             out[2] = static_cast<unsigned char>(clampf(display.z, 0.0f, 1.0f) * 255.0f + 0.5f);
-            out[3] = static_cast<unsigned char>(alpha * 255.0f + 0.5f);
+            out[3] = static_cast<unsigned char>(out_alpha * 255.0f + 0.5f);
         };
 
         const unsigned threads = std::max(1u, std::min(16u, std::thread::hardware_concurrency()));
