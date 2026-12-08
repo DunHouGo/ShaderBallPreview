@@ -25,7 +25,7 @@ constant int kIrradianceTextureIndex = 10;
 
 // Equirect lookup (mipmapped) and its tiny irradiance companion.
 constant sampler kEnvSampler(address::repeat, address::clamp_to_edge, filter::linear,
-                             coord::normalized);
+                             mip_filter::linear, coord::normalized);
 
 struct V3 {
     float x;
@@ -104,13 +104,16 @@ inline V3 env_lobe(V3 d, V3 center, float width, float gain, V3 tint) {
     return tint * (gain * exp(-w * w));
 }
 
-inline V3 env_color(EnvRig rig, V3 dir, float lobe_scale) {
+// width_mul widens every lobe: rougher reflections sample a wider cone of the
+// environment (spec = env convolved with a roughness-dependent lobe), turning a
+// hard hotspot into the broad soft band seen in reference previews.
+inline V3 env_color(EnvRig rig, V3 dir, float lobe_scale, float width_mul) {
     const V3 d = env_rotate(rig, dir);
     const float t = smoothstepf(-0.55f, 0.95f, d.y);
     V3 base = mixv(make_v3(0.055f, 0.058f, 0.065f), make_v3(0.42f, 0.45f, 0.50f), t);
-    base = base + env_lobe(d, rig.key_dir, 0.34f, 9.0f, make_v3(1.0f, 0.94f, 0.86f)) * lobe_scale;
-    base = base + env_lobe(d, rig.fill_dir, 0.55f, 2.1f, make_v3(0.62f, 0.74f, 1.0f)) * lobe_scale;
-    base = base + env_lobe(d, rig.rim_dir, 0.30f, 2.6f, make_v3(1.0f, 0.86f, 0.72f)) * lobe_scale;
+    base = base + env_lobe(d, rig.key_dir, 0.34f * width_mul, 9.0f, make_v3(1.0f, 0.94f, 0.86f)) * lobe_scale;
+    base = base + env_lobe(d, rig.fill_dir, 0.55f * width_mul, 2.1f, make_v3(0.62f, 0.74f, 1.0f)) * lobe_scale;
+    base = base + env_lobe(d, rig.rim_dir, 0.30f * width_mul, 2.6f, make_v3(1.0f, 0.86f, 0.72f)) * lobe_scale;
     return base;
 }
 
@@ -363,6 +366,7 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
                 base = mixv(base, spec_tint, 0.35f);
             }
             roughness = clamp(roughness, 0.045f, 1.0f);
+            if (p.debug_rough >= 0.0f) roughness = p.debug_rough;
             metallic = sat(metallic);
             // A finite key size widens the highlight and the shadow penumbra
             // without integrating over the source's solid angle.
@@ -443,12 +447,16 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
                                                                level(lod)).xyz;
                     spec_env = make_v3(spec.x, spec.y, spec.z);
                 } else {
-                    irradiance = mixv(env_color(rig, n_shade, 0.35f),
+                    irradiance = mixv(env_color(rig, n_shade, 0.35f, 1.0f),
                                       make_v3(0.46f, 0.48f, 0.52f), 0.55f);
                     const V3 refl = reflect_dir(dir * -1.0f, n_shade);
-                    const V3 sharp = env_color(rig, refl, p.rim_intensity);
+                    const V3 sharp = env_color(rig, refl, p.rim_intensity,
+                                               mix(1.0f, 3.0f, roughness));
                     const V3 avg = make_v3(0.46f, 0.48f, 0.52f);
-                    const float blur = smoothstepf(0.34f, 0.96f, roughness);
+                    // A satin surface (roughness ~0.4) must already show a broad
+                    // soft sheen; the old 0.34..0.96 band kept the key lobe a
+                    // hard hotspot until roughness was nearly 1.
+                    const float blur = smoothstepf(0.12f, 0.85f, roughness);
                     spec_env = mixv(sharp, avg, blur);
                 }
                 const V3 f = fresnel_schlick(f0, dot3(n_shade, view));

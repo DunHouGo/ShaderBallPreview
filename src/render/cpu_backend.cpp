@@ -102,7 +102,9 @@ struct EnvRig {
 };
 
 /// Procedural studio: vertical gradient plus three soft boxes.
-inline Vec3 env_color(const EnvRig& rig, const Vec3& dir, float lobe_scale) {
+/// width_mul widens every lobe (roughness-dependent, mirrors the MSL kernel).
+inline Vec3 env_color(const EnvRig& rig, const Vec3& dir, float lobe_scale,
+                      float width_mul) {
     const Vec3 d = rig.rotate(dir);
 
     const float t = smoothstepf(-0.55f, 0.95f, d.y);
@@ -111,7 +113,7 @@ inline Vec3 env_color(const EnvRig& rig, const Vec3& dir, float lobe_scale) {
     auto lobe = [&](const Vec3& center, float width, float gain, const Vec3& tint) {
         const float c = clampf(dot(d, center), -1.0f, 1.0f);
         const float angle = std::acos(c);
-        const float w = angle / width;
+        const float w = angle / (width * width_mul);
         return tint * (gain * std::exp(-w * w));
     };
 
@@ -473,12 +475,14 @@ public:
                     env_.sample_specular(&refl_rot.x, roughness, spec);
                     spec_env = Vec3(spec[0], spec[1], spec[2]);
                 } else {
-                    irradiance = mixv(env_color(rig, n_shade, 0.35f), Vec3(0.46f, 0.48f, 0.52f),
-                                      0.55f);
+                    irradiance = mixv(env_color(rig, n_shade, 0.35f, 1.0f),
+                                      Vec3(0.46f, 0.48f, 0.52f), 0.55f);
                     const Vec3 refl = reflect_dir(dir * -1.0f, n_shade);
-                    const Vec3 sharp = env_color(rig, refl, settings.lighting.rim_intensity);
+                    const Vec3 sharp = env_color(rig, refl, settings.lighting.rim_intensity,
+                                                 mixf(1.0f, 3.0f, roughness));
                     const Vec3 avg(0.46f, 0.48f, 0.52f);
-                    const float blur = smoothstepf(0.34f, 0.96f, roughness);
+                    // Mirrors the MSL band: satin roughness already blurs.
+                    const float blur = smoothstepf(0.12f, 0.85f, roughness);
                     spec_env = mixv(sharp, avg, blur);
                 }
                 const Vec3 f = fresnel_schlick(f0, dot(n_shade, view));

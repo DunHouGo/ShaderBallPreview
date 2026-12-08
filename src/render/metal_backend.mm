@@ -229,6 +229,14 @@ public:
         }
         if (env_.valid) {
             if (env_texture_ == nil) env_texture_ = upload_environment(env_);
+            if (std::getenv("SBP_DEBUG_ENV") != nullptr && env_texture_ != nil) {
+                std::fprintf(stderr, "[env] levels=%zu max_lod=%.2f tex_mips=%lu",
+                             env_.levels.size(), static_cast<double>(env_.max_lod()),
+                             static_cast<unsigned long>(env_texture_.mipmapLevelCount));
+                for (const auto& level : env_.levels)
+                    std::fprintf(stderr, " %dx%d", level.width, level.height);
+                std::fprintf(stderr, "\n");
+            }
             if (irradiance_texture_ == nil) irradiance_texture_ = upload_irradiance(env_);
             if (env_texture_ == nil || irradiance_texture_ == nil) {
                 return make_error(ErrorCode::RenderFailed, "environment upload failed", "metal");
@@ -533,6 +541,10 @@ private:
         p.fill_color[2] = settings.lighting.fill_color[2];
         p.fill_color[3] = 1.0f;
 
+        {
+            const char* dbg = std::getenv("SBP_DEBUG_ROUGH");
+            p.debug_rough = dbg != nullptr ? static_cast<float>(std::atof(dbg)) : -1.0f;
+        }
         p.width = static_cast<int>(width);
         p.height = static_cast<int>(height);
         p.grid = grid;

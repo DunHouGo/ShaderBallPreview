@@ -62,6 +62,7 @@ struct SbpPbrParams {
     float rim_intensity; // rim softbox multiplier (analytic rig)
     float key_color[4];
     float fill_color[4];
+    float debug_rough;   // >= 0 forces roughness (diagnostics)
 };
 
 #endif  // SBP_PBR_PARAMS_H
