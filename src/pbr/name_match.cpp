@@ -67,7 +67,11 @@ const std::vector<KeywordSpec>& keywords() {
         add(TextureRole::Metallic, 0.78f, {"met"});
         add(TextureRole::Roughness, 1.0f,
             {"roughness", "roughnessmap", "rougness", "rough", "roughmap", "rgh"});
-        add(TextureRole::Glossiness, 1.0f, {"glossiness", "glossinessmap", "gloss", "gls"});
+        // `higloss`/`highgloss` are the same map at a higher gloss level: one
+        // set, not a `_Hi` sibling. The separated spellings (`Hi-Gloss`,
+        // `HiGloss`) split into `hi` + `gloss`, so `hi` is an ignorable token.
+        add(TextureRole::Glossiness, 1.0f,
+            {"glossiness", "glossinessmap", "gloss", "gls", "higloss", "highgloss"});
         add(TextureRole::Specular, 1.0f,
             {"specular", "specularmap", "specularlevel", "specularcolor", "speclevel", "specularmap",
              "reflection", "refl"});
@@ -85,9 +89,13 @@ const std::vector<KeywordSpec>& keywords() {
         add_tail(TextureRole::Height, {"h"});
 
         // ---- height / displacement / bump
+        // `depth` belongs here: 16-bit `_Depth_4k.png` / 32-bit `_Depth_8k.tif`
+        // files *are* height fields in most marketplace libraries (Real
+        // Displacement, Quixel), not camera depth passes.
         add(TextureRole::Height, 1.0f,
             {"height", "heightmap", "height16", "displacement", "displacementmap", "displace", "disp",
-             "disp16", "dsp", "bump", "bumpmap", "bmp", "hgt", "elevation", "elev"});
+             "disp16", "dsp", "bump", "bumpmap", "bmp", "hgt", "elevation", "elev", "depth",
+             "depthmap", "depth16"});
 
         // ---- ambient occlusion
         add(TextureRole::AmbientOcclusion, 1.0f,
@@ -149,8 +157,11 @@ const std::vector<KeywordSpec>& keywords() {
 
 /// Tokens dropped from the derived set name: technical suffixes that carry no
 /// material identity.
-constexpr std::array<const char*, 8> kIgnorableTokens{"map", "tex", "texture", "dx",
-                                                      "gl",  "directx", "opengl", "tga"};
+/// `hi` is here because `Hi-Gloss` / `HiGloss` normalize to `hi` + `gloss`: the
+/// glossiness keyword is already consumed, and a bare `hi` left in the residual
+/// would name a second set (`<material>_HI`) for the same material.
+constexpr std::array<const char*, 9> kIgnorableTokens{"map", "tex", "texture", "dx",  "gl",
+                                                      "directx", "opengl", "tga", "hi"};
 
 bool is_separator(char c) {
     const unsigned char u = static_cast<unsigned char>(c);
@@ -187,6 +198,21 @@ int resolution_of_alnum(std::string_view token) {
     if (token.empty()) return 0;
     std::string_view body = token;
     if (body.size() > 2 && body.substr(body.size() - 2) == "px") body.remove_suffix(2);
+
+    // Quixel glues the bit depth onto the size (`_Depth_8k16.tif`): the size is
+    // still a resolution, the trailing `16` only says how deep the samples are.
+    // Dropping the whole token instead strands the `16` as a leftover and starts
+    // a second, one-map set for a material that is already complete.
+    if (body.size() >= 3) {
+        const std::size_t size_digits = digit_run_at(body);
+        if (size_digits > 0 && size_digits + 1 < body.size() &&
+            (body[size_digits] == 'k' || body[size_digits] == 'K')) {
+            const std::string_view depth = body.substr(size_digits + 1);
+            if (depth == "8" || depth == "16" || depth == "32") {
+                body = body.substr(0, size_digits + 1);
+            }
+        }
+    }
 
     const std::size_t digits = digit_run_at(body);
     if (digits == 0 || digits != body.size()) {
@@ -298,6 +324,19 @@ NormalizedName normalize_name(std::string_view stem) {
         std::size_t token_end = digits_end;
         if (token_end < size && out.text[token_end] == 'k') {
             ++token_end;
+            // `8k16` glues a bit-depth marker onto the size. Keeping the marker
+            // inside the size token is what stops the `16` from surviving as a
+            // leftover and splitting the material into a one-map twin set.
+            const std::string_view tail(out.text.data() + token_end, size - token_end);
+            for (const std::string_view marker : {"16", "32", "8"}) {
+                if (tail.size() < marker.size() || tail.substr(0, marker.size()) != marker) continue;
+                if (tail.size() > marker.size() &&
+                    std::isdigit(static_cast<unsigned char>(tail[marker.size()]))) {
+                    continue;
+                }
+                token_end += marker.size();
+                break;
+            }
         } else if (token_end + 1 < size && out.text[token_end] == 'p' && out.text[token_end + 1] == 'x') {
             token_end += 2;
         }

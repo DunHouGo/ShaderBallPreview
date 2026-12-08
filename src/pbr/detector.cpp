@@ -14,6 +14,8 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include "sbp/core/log.hpp"
@@ -66,7 +68,12 @@ bool has_image_magic(const fs::path& path) {
     const bool exr = header[0] == 0x76 && header[1] == 0x2F && header[2] == 0x31 && header[3] == 0x01;
     const bool bmp = header[0] == 'B' && header[1] == 'M';
     const bool hdr = header[0] == '#' && header[1] == '?';
-    return png || jpg || exr || bmp || hdr;
+    // Baseline TIFF only (magic 42): that is exactly what tiff_io.cpp decodes.
+    // BigTIFF (43) is a different container and would be accepted here only to
+    // fail at render time, so it stays rejected.
+    const bool tiff_le = header[0] == 'I' && header[1] == 'I' && header[2] == 42 && header[3] == 0;
+    const bool tiff_be = header[0] == 'M' && header[1] == 'M' && header[2] == 0 && header[3] == 42;
+    return png || jpg || exr || bmp || hdr || tiff_le || tiff_be;
 }
 
 struct ScannedFile {
@@ -188,6 +195,21 @@ bool match_regex(ScannedFile& file, const std::vector<NamingProfile>& profiles) 
     return false;
 }
 
+/// True when `needle` occurs in `lower_name` as a whole token: `_demo_`,
+/// `-demo-`, `(demo)` and leading/trailing positions count, `demolition` does
+/// not. Used for words that are too short to match as plain substrings.
+bool has_whole_token(const std::string& lower_name, std::string_view needle) {
+    const auto is_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };
+    for (std::size_t at = lower_name.find(needle); at != std::string::npos;
+         at = lower_name.find(needle, at + 1)) {
+        const bool left_ok = at == 0 || !is_word(lower_name[at - 1]);
+        const std::size_t after = at + needle.size();
+        const bool right_ok = after >= lower_name.size() || !is_word(lower_name[after]);
+        if (left_ok && right_ok) return true;
+    }
+    return false;
+}
+
 bool is_ignored_name(const std::string& lower_name) {
     static const std::array<const char*, 9> kIgnore{
         "preview", "thumbnail", "thumb", "screenshot", "render", "wireframe",
@@ -195,12 +217,30 @@ bool is_ignored_name(const std::string& lower_name) {
     for (const char* needle : kIgnore) {
         if (lower_name.find(needle) != std::string::npos) return true;
     }
+    // Demo files are finished renders shipped beside the maps, not maps:
+    // `ForestFloor-01_Demo-08-gloss.jpg` must not turn into a `-gloss` set.
+    // Token-anchored so real asset names such as `DEMOLITION-01` survive.
+    if (has_whole_token(lower_name, "demo")) return true;
+    return false;
+}
+
+/// Directories that hold finished renders rather than maps. Real Displacement
+/// libraries ship `DEMOS` / `Previews` trees whose plain names (`SOIL-01_09.jpg`)
+/// carry no map keyword, so name filtering cannot catch them: skip the folder.
+bool is_ignored_folder(const std::string& lower_name) {
+    static const std::array<const char*, 9> kIgnore{
+        "demo",    "demos",      "preview",     "previews",    "render",
+        "renders", "screenshot", "screenshots", "thumbnails"};
+    for (const char* needle : kIgnore) {
+        if (lower_name == needle) return true;
+    }
     return false;
 }
 
 std::vector<fs::path> scan_files(const fs::path& root, const DetectOptions& options,
                                  std::vector<std::string>& warnings, std::size_t& scanned,
-                                 std::vector<std::string>& depth_truncated) {
+                                 std::vector<std::string>& depth_truncated,
+                                 std::vector<std::string>& ignored_folders) {
     std::vector<fs::path> files;
     std::error_code ec;
     const int max_depth = options.max_depth;
@@ -213,6 +253,10 @@ std::vector<fs::path> scan_files(const fs::path& root, const DetectOptions& opti
             if (name.empty()) continue;
             if (options.ignore_hidden && name.front() == '.') continue;
             if (entry.is_directory()) {
+                if (is_ignored_folder(lower_copy(name))) {
+                    ignored_folders.push_back(p.string());
+                    continue;
+                }
                 if (depth + 1 <= max_depth) walk(p, depth + 1);
                 else depth_truncated.push_back(p.string());
                 continue;
@@ -470,8 +514,21 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
 
     DetectReport report;
     std::vector<std::string> depth_truncated;
+    std::vector<std::string> ignored_folders;
     std::vector<fs::path> files = scan_files(root, options_, report.warnings,
-                                             report.stats.files_scanned, depth_truncated);
+                                             report.stats.files_scanned, depth_truncated,
+                                             ignored_folders);
+    if (!ignored_folders.empty()) {
+        report.warnings.push_back("ignored-folder: " + std::to_string(ignored_folders.size()) +
+                                  " demo/preview directory(ies) skipped");
+        for (std::size_t i = 0; i < ignored_folders.size() && i < 5; ++i) {
+            report.warnings.push_back("  folder-skipped: " + ignored_folders[i]);
+        }
+        if (ignored_folders.size() > 5) {
+            report.warnings.push_back("  folder-skipped: ... " +
+                                      std::to_string(ignored_folders.size() - 5) + " more");
+        }
+    }
     report.stats.directories_depth_limited = depth_truncated.size();
     if (!depth_truncated.empty()) {
         report.warnings.push_back("depth-truncated: " + std::to_string(depth_truncated.size()) +

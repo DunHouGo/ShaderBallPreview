@@ -161,6 +161,17 @@ void test_naming_styles() {
         {"wood_sss.png", sbp::TextureRole::Subsurface},
         {"wood_aniso.png", sbp::TextureRole::Anisotropy},
         {"wood_ior.png", sbp::TextureRole::Ior},
+
+        // Real Displacement libraries: `_Depth_*` is a height field, and the
+        // `HiGloss` / `HI-GLOSS` variant belongs to the same material.
+        {"Rock_Depth_4k.png", sbp::TextureRole::Height},
+        {"rock_depth_8k.tif", sbp::TextureRole::Height},
+        {"BRICK-WALL-04_HiGloss_4k.jpg", sbp::TextureRole::Glossiness},
+        {"ForestFloor-01_HI-GLOSS_4k.jpg", sbp::TextureRole::Glossiness},
+        {"wood_HIGLOSS_2k.jpg", sbp::TextureRole::Glossiness},
+        // `8k16` is the 8k size plus a 16-bit marker, not a size of its own.
+        {"SOIL-06-BARK-MULCH_270cm_Depth_8k16.tif", sbp::TextureRole::Height},
+        {"wood_4k32_Normal.png", sbp::TextureRole::Normal},
     };
     for (const Case& c : cases) {
         if (c.role == sbp::TextureRole::Unknown) {
@@ -498,6 +509,18 @@ void test_leftover() {
     // Two-word keywords span both tokens.
     expect_leftover("wood_base_color.png", "wood");
     expect_leftover("wood_clear_coat_roughness.png", "wood");
+
+    // The gloss variant must not leave a `hi` behind: `Hi-Gloss` and `HiGloss`
+    // are the same material, so the derived name stays the asset name.
+    expect_leftover("BRICK-WALL-04_HiGloss_4k.jpg", "BRICK_WALL_04");
+    expect_leftover("ForestFloor-01_HI-GLOSS_8k.jpg", "Forest_Floor_01");
+    expect_leftover("ForestFloor-01_GLOSS_8k.jpg", "Forest_Floor_01");
+
+    // A glued bit depth belongs to the size it was glued onto: `8k16` must not
+    // strand a `16` behind, or the material gains a one-map `_16` twin set.
+    expect_leftover("SOIL-06-BARK-MULCH_270cm_Depth_8k16.tif", "SOIL_06_BARK_MULCH_270cm");
+    expect_resolution("SOIL-06-BARK-MULCH_270cm_Depth_8k16.tif", 8192);
+    expect_resolution("wood_4k32_Normal.png", 4096);
 }
 
 // ---------------------------------------------------------------------------

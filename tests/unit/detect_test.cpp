@@ -49,6 +49,16 @@ void write_stub_png(const fs::path& path) {
     out.write(reinterpret_cast<const char*>(signature), sizeof(signature));
 }
 
+/// Writes a stub baseline TIFF (`II*\0`) so the scanner's magic gate is tested
+/// against a container the decoder actually supports.
+void write_stub_tiff(const fs::path& path) {
+    std::error_code mk_ec;
+    fs::create_directories(path.parent_path(), mk_ec);
+    const unsigned char header[8] = {'I', 'I', 42, 0, 8, 0, 0, 0};
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(header), sizeof(header));
+}
+
 /// Writes `names` as stub PNGs into `dir`.
 void make_dir(const fs::path& dir, const std::vector<std::string>& names) {
     fs::create_directories(dir);
@@ -593,6 +603,69 @@ int main() {
         }
     }
 
+    // ---- Real Displacement layout: `_Depth_*` is a height field, `_Depth_8k.tif`
+    // is a real map, `HI-GLOSS` belongs to the same material and the shipped
+    // `DEMOS` folder holds finished renders, not maps.
+    {
+        const fs::path rd = root / "real_displacement";
+        make_dir(rd, {"Plank04_Color_4k.jpg", "Plank04_Normal_4k.jpg",
+                      "Plank04_Roughness_4k.jpg", "Plank04_Gloss_4k.jpg",
+                      "Plank04_HI-GLOSS_8k.jpg", "Plank04_Depth_4k.png"});
+        write_stub_tiff(rd / "Plank04_Depth_8k.tif");
+        // Quixel also ships `_Depth_8k16.tif`: size glued to a bit-depth marker.
+        write_stub_tiff(rd / "Plank04_Depth_8k16.tif");
+        make_dir(rd / "DEMOS", {"Plank04_Demo-08-gloss.jpg", "Plank04_Demo-03.jpg"});
+
+        // `demo` is a demo marker only as a whole token: a real name survives.
+        const fs::path demolition = root / "demolition_name";
+        make_dir(demolition, {"Demolition01_Color_4k.jpg", "Demolition01_Roughness_4k.jpg"});
+
+        auto report = sbp::detect_folder(root.string(), options);
+        check(report.ok(), "a Real Displacement style tree is detected");
+        if (report.ok()) {
+            const auto& r = report.value();
+            check(!has_warning(r.warnings, "not-an-image"),
+                  "baseline TIFF maps are accepted instead of reported as not-an-image");
+
+            std::size_t own = 0;
+            for (const auto& candidate : r.sets) {
+                if (fs::path(candidate.source_dir).filename() == rd.filename()) ++own;
+            }
+            check(own == 1, "the gloss variant does not split the material (got " +
+                                std::to_string(own) + " sets)");
+
+            const sbp::MaterialSet* set = find_by_dir(r, rd);
+            check(set != nullptr, "the displacement material produces a set");
+            if (set != nullptr) {
+                check(set->name == "Plank04",
+                      "the asset name is the set name (got '" + set->name + "')");
+                check(count_role(*set, sbp::TextureRole::Glossiness) == 2,
+                      "_GLOSS and _HI-GLOSS both bind as glossiness");
+                check(count_role(*set, sbp::TextureRole::Height) == 3,
+                      "_Depth png, _Depth tif and the 8k16 tif all bind as height (got " +
+                          std::to_string(count_role(*set, sbp::TextureRole::Height)) + ")");
+                const auto* height = set->find(sbp::TextureRole::Height);
+                check(height != nullptr && height->relative_path == "Plank04_Depth_8k.tif",
+                      "the highest resolution depth map wins");
+                if (height != nullptr) {
+                    check(height->resolution == 8192, "the depth map keeps its 8k resolution");
+                }
+            }
+            for (const auto& candidate : r.sets) {
+                if (fs::path(candidate.source_dir).filename() != rd.filename()) continue;
+                check(candidate.name.find("Demo") == std::string::npos,
+                      "a DEMOS render does not become a set ('" + candidate.name + "')");
+                check(candidate.name != "Plank04_HI", "no _HI ghost set is created");
+            }
+
+            const sbp::MaterialSet* dem = find_by_dir(r, demolition);
+            check(dem != nullptr && dem->name == "Demolition01",
+                  "`demo` is only ignored as a whole token");
+            check(has_warning(r.warnings, "ignored-folder"),
+                  "the DEMOS folder is reported as skipped, not scanned");
+        }
+    }
+
     fs::remove_all(root, ec);
     if (g_failures == 0) {
         std::printf("\nall detection checks passed\n");
@@ -601,3 +674,4 @@ int main() {
     std::fprintf(stderr, "\n%d check(s) failed\n", g_failures);
     return 1;
 }
+
