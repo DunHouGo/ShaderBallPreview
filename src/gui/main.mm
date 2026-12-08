@@ -1600,21 +1600,6 @@ std::string envmap_directory() {
     return {};
 }
 
-/// The look the editor opens with: a real studio HDRI beats the analytic rig for
-/// judging wood/stone, and it is a file we ship, so a fresh checkout looks the
-/// same on every machine.
-const char* kDefaultEnvmapName = "brown_photostudio_06_1k.hdr";
-
-std::string resolve_default_envmap() {
-    const std::string dir = envmap_directory();
-    if (dir.empty()) return {};
-    std::error_code ec;
-    const fs::path candidate = fs::path(dir) / kDefaultEnvmapName;
-    if (!fs::is_regular_file(candidate, ec)) return {};
-    const fs::path canonical = fs::weakly_canonical(candidate, ec);
-    return (ec ? candidate : canonical).string();
-}
-
 void collect_envmaps(AppState& state) {
     state.envmap_directory = envmap_directory();
     state.envmap_files.clear();
@@ -1676,24 +1661,31 @@ void init_app(AppState& state) {
         } else {
             std::fprintf(stderr, "[sbp-gui] preset: %s\n", resolved.error().message.c_str());
         }
-    }
-    // An environment map nobody asked for: plain startup opens on the bundled
-    // studio HDRI instead of the analytic rig. A preset that was applied skips
-    // this injection - one that does not pin a map is authored around its own
-    // analytic rig (polyhaven-preview, studio-soft), and re-injecting the HDRI
-    // would override exactly the lighting the preset is meant to show. Presets
-    // saved from the UI keep the envmap path they were saved with.
-    if (state.settings.lighting.envmap_path.empty() && state.preset_loaded_path.empty()) {
-        const std::string envmap = resolve_default_envmap();
-        if (!envmap.empty()) {
-            state.settings.lighting.envmap_path = envmap;
-            // The new default env_intensity is 0 (the polyhaven-preview look,
-            // analytic-only). Explicitly picking the studio HDRI implies
-            // wanting it visible, so raise the multiplier back to 1.
-            state.settings.lighting.env_intensity = 1.0f;
-            std::fprintf(stderr, "[sbp-gui] envmap: %s\n", envmap.c_str());
+    } else if (g_initial_settings.empty()) {
+        // Plain startup opens on the bundled PolyHaven look - the same document
+        // `sbp-cli` renders with no arguments, so the GUI default and the CLI
+        // default are pixel-identical. An explicit --settings file wins over
+        // the built-in look. Applying the preset pins env_intensity 0 and marks
+        // a preset as loaded, which is what keeps the scene on the preset's own
+        // analytic rig; stacking the studio HDRI on top of it would double-light
+        // the ball (key 1.8 + fill 1.4 + ambient 0.35 already add up).
+        const auto roots = sbp::preset_roots(executable_directory(),
+                                             {state.material.source_dir, state.path_buffer});
+        auto resolved = sbp::resolve_preset("polyhaven-preview", roots);
+        if (resolved.ok()) {
+            apply_preset_file(state, resolved.value());
+            std::fprintf(stderr, "[sbp-gui] default preset: %s\n", resolved.value().c_str());
+        } else {
+            std::fprintf(stderr, "[sbp-gui] default preset: %s\n",
+                         resolved.error().message.c_str());
         }
     }
+    // No HDRI injection on plain startup any more: the defaults ARE the
+    // polyhaven-preview look (analytic rig, env_intensity 0). Forcing the
+    // bundled studio map with env_intensity 1 on top of those defaults lit the
+    // scene twice - key/fill/ambient AND the full IBL - which is brighter and
+    // glossier than either look alone. The bundled HDRI is still one dropdown
+    // entry away in the envmap list.
     collect_envmaps(state);
 }
 
