@@ -1110,6 +1110,17 @@ void draw_preset_section(AppState& state) {
     const fs::path save_path = fs::path(state.presets_directory) / (stem + ".json");
     std::error_code ec;
     const bool save_exists = fs::is_regular_file(save_path, ec);
+    // Saving under a name that already exists in another scope (bundled or
+    // material folder) does not hit save_exists - it writes a user-scope copy
+    // that silently shadows the other preset on every later apply. Require the
+    // same double-click confirmation as a direct overwrite.
+    bool shadows_other_scope = false;
+    for (const sbp::PresetInfo& info : state.preset_entries) {
+        if (info.name == stem && info.scope != sbp::PresetScope::User) {
+            shadows_other_scope = true;
+            break;
+        }
+    }
     const bool confirm_overwrite =
         state.preset_confirm_overwrite && state.preset_pending_name == stem;
 
@@ -1118,11 +1129,16 @@ void draw_preset_section(AppState& state) {
         ImGui::Button(confirm_overwrite ? L("确认覆盖", "Confirm overwrite") : L("保存", "Save"));
     ui::pop_accent_button();
     if (save_clicked) {
-        if (save_exists && !confirm_overwrite) {
+        if ((save_exists || shadows_other_scope) && !confirm_overwrite) {
             state.preset_confirm_overwrite = true;
             state.preset_pending_name = stem;
-            state.preset_status = std::string(L("已存在同名预设，再点一次覆盖: ", "Exists, click again to overwrite: ")) +
-                                  stem;
+            state.preset_status =
+                shadows_other_scope
+                    ? std::string(L("同名预设已存在于内置/材质目录，再点一次将以用户副本遮蔽它: ",
+                                    "Same name exists as bundled/material preset; click again to shadow it with a user copy: ")) +
+                          stem
+                    : std::string(L("已存在同名预设，再点一次覆盖: ", "Exists, click again to overwrite: ")) +
+                          stem;
         } else {
             sbp::PresetDocument document;
             document.name = stem;
