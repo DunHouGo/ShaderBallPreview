@@ -13,14 +13,14 @@
     "spp": 16,
     "tonemap": "agx",
     "exposure": 1.4,
-    "tiling": 5.5,
-    "normal_strength": 0.85,
+    "tiling": 3.0,
+    "normal_strength": 1.0,
     "height_strength": 0.15,
     "background": "solid",
     "bg_color": [
-      0.169,
-      0.169,
-      0.169
+      0.0932,
+      0.0932,
+      0.0932
     ],
     "camera": {
       "yaw_deg": 0.0,

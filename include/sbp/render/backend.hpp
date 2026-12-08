@@ -26,29 +26,33 @@ enum class BgMode : std::uint8_t { Transparent = 0, Gradient, Solid };
 struct CameraSettings {
     float yaw_deg = 0.0f;
     float pitch_deg = 8.0f;
-    float distance_scale = 1.0f;      // 1.0 = framing preset for the shader ball
+    float distance_scale = 0.85f;     // 1.0 = framing preset for the shader ball
     float fov_y_deg = 32.0f;
 };
 
-/// Studio lighting parameters. Defaults mirror the reference PBR viewer
-/// (key light azimuth/elevation + intensity, ambient fill, exposure) while
-/// adding an analytic environment for specular reflections.
+/// Studio lighting parameters. Defaults mirror the polyhaven-preview preset
+/// (the bundled PolyHaven-style look): broad soft top key, warm fill, lifted
+/// ambient so the limb stays readable, analytic rig (no envmap) by default.
 struct LightingSettings {
     std::string envmap_path;          // equirect HDR/EXR/PNG; empty = analytic studio rig
-    float env_intensity = 1.0f;       // image-based light multiplier
+    float env_intensity = 0.0f;       // image-based light multiplier; also scales the
+                                      // analytic rig's lobes (0 = key/fill/ambient only,
+                                      // the polyhaven-preview look). Paths that pick a
+                                      // map explicitly (GUI default HDRI, --envmap)
+                                      // raise this to 1.0 automatically.
     float env_rotation_deg = 0.0f;    // rotate the environment (and its lobes) around Y
 
-    float key_intensity = 1.5f;       // key light multiplier, 0 disables it
-    float key_azimuth_deg = 40.0f;    // 0 = +X, 90 = +Z (degrees, CCW seen from above)
-    float key_elevation_deg = 35.0f;  // -90 .. 90
-    float key_size_deg = 3.0f;        // angular radius of the key source (highlight width)
-    float key_color[3] = {1.0f, 0.96f, 0.90f};   // linear radiance tint
+    float key_intensity = 1.8f;       // key light multiplier, 0 disables it
+    float key_azimuth_deg = -15.0f;   // 0 = +X, 90 = +Z (degrees, CCW seen from above)
+    float key_elevation_deg = 45.0f;  // -90 .. 90
+    float key_size_deg = 30.0f;       // angular radius of the key source (highlight width)
+    float key_color[3] = {1.0f, 1.0f, 1.0f};     // linear radiance tint
 
-    float fill_intensity = 0.3f;      // cool fill from the opposite side
-    float fill_color[3] = {0.72f, 0.81f, 0.95f};
+    float fill_intensity = 1.4f;      // cool fill from the opposite side
+    float fill_color[3] = {0.68f, 0.77f, 0.84f};
 
-    float rim_intensity = 1.0f;       // rim/back softbox multiplier (analytic rig only)
-    float ambient = 0.0f;             // flat ambient added to the diffuse term (linear)
+    float rim_intensity = 0.4f;       // rim/back softbox multiplier (analytic rig only)
+    float ambient = 0.35f;            // flat ambient added to the diffuse term (linear)
 
     bool ground_plane = false;        // opt-in studio floor (y = -1, contact shadow)
 };
@@ -58,15 +62,15 @@ struct RenderSettings {
     std::uint32_t height = 512;
     std::uint32_t spp = 16;           // target samples per pixel; rounded to the nearest
                                       // square grid (1/4/9/16/25/36/49/64) by the backends
-    Tonemap tonemap = Tonemap::Aces;
-    float exposure = 0.0f;            // in stops
-    float tiling = 2.0f;              // UV repeat count over the sphere
+    Tonemap tonemap = Tonemap::Agx;
+    float exposure = 1.4f;            // in stops (AgX shoulder compression eats exposure)
+    float tiling = 3.0f;              // UV repeat count over the sphere
     float normal_strength = 1.0f;     // normal map intensity (0 disables)
-    float height_strength = 0.35f;    // displacement-as-bump intensity
+    float height_strength = 0.15f;    // displacement-as-bump intensity
     // Catalogue-friendly default: a flat backdrop colour instead of the studio
     // gradient. Use BgMode::Transparent for alpha output (floor is disabled there).
     BgMode background = BgMode::Solid;
-    float bg_color[3] = {0.09f, 0.098f, 0.112f};   // #17191D
+    float bg_color[3] = {0.0932f, 0.0932f, 0.0932f};   // ~#181818 neutral dark grey
     CameraSettings camera;
     LightingSettings lighting;
     bool wireframe_overlay = false;   // debug aid: UV / normal visualization
