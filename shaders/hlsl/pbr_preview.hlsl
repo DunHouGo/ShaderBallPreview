@@ -145,7 +145,9 @@ float3 rotate_y(float3 v, float rotation) {
 
 float2 equirect_uv(float3 dir) {
     const float u = 0.5f + atan2(dir.z, dir.x) / (2.0f * kPi);
-    const float v = acos(saturate(dir.y)) / kPi;
+    // Clamp to the full [-1, 1] range: saturate() would fold the whole lower
+    // hemisphere onto acos(0) = pi/2 and sample a single row of the map.
+    const float v = acos(clamp(dir.y, -1.0f, 1.0f)) / kPi;
     return float2(u, v);
 }
 
@@ -345,7 +347,10 @@ void pbr_preview(uint3 gid : SV_DispatchThreadID) {
             surf.p = pt;
             const float3 n = normalize3(pt);
             const float phi = atan2(n.z, n.x);
-            const float theta = acos(sat(n.y));
+            // Same clamp as cpu_backend / the Metal kernel: sat() would make every
+            // point below the equator return theta = pi/2, collapsing the whole
+            // lower hemisphere onto texture row v = 0.5.
+            const float theta = acos(clamp(n.y, -1.0f, 1.0f));
             surf.u = 0.5f + phi / (2.0f * kPi);
             surf.v = theta / kPi;
             surf.n = n;

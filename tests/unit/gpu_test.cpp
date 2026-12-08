@@ -14,11 +14,15 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "sbp/api.hpp"
+
+#include "test_scratch.hpp"
 
 namespace {
 
@@ -53,6 +57,35 @@ bool contains(const std::vector<std::string>& names, const std::string& name) {
         if (entry == name) return true;
     }
     return false;
+}
+
+/// Writes an uncompressed 24-bit TGA whose red channel is the vertical texture
+/// coordinate and whose green channel is constant. TGA because the suite has no
+/// image *writer* beyond stb_image's decoders, and this format needs nothing but
+/// a header and raw BGR rows.
+bool write_uv_gradient_tga(const std::filesystem::path& path, int width, int height) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+
+    unsigned char header[18] = {};
+    header[2] = 2;    // image type: uncompressed true-colour
+    header[12] = static_cast<unsigned char>(width & 0xFF);
+    header[13] = static_cast<unsigned char>((width >> 8) & 0xFF);
+    header[14] = static_cast<unsigned char>(height & 0xFF);
+    header[15] = static_cast<unsigned char>((height >> 8) & 0xFF);
+    header[16] = 24;   // bits per pixel
+    header[17] = 0x20; // top-left origin, no alpha bits
+    out.write(reinterpret_cast<const char*>(header), sizeof(header));
+
+    for (int y = 0; y < height && out; ++y) {
+        const double v = (static_cast<double>(y) + 0.5) / static_cast<double>(height);
+        const unsigned char red = static_cast<unsigned char>(v * 255.0 + 0.5);
+        for (int x = 0; x < width; ++x) {
+            const unsigned char bgr[3] = {255, 128, red};   // B, G = const, R = v
+            out.write(reinterpret_cast<const char*>(bgr), sizeof(bgr));
+        }
+    }
+    return static_cast<bool>(out);
 }
 
 #if defined(SBP_HAVE_METAL)
@@ -206,6 +239,126 @@ int main() {
             check(psnr >= 45.0, buffer);
             check(solid_gpu.value().image.pixels[3] == 255,
                   "solid background forces an opaque alpha");
+        }
+    }
+
+    // ---- texture sampling across the sphere's equator
+    //
+    // Regression guard for a shader-port bug: the HLSL kernel wrote
+    // acos(sat(n.y)) while the CPU reference (src/render/cpu_backend.cpp) and the
+    // Metal kernel both clamp n.y to [-1, 1]. sat() folds the whole lower
+    // hemisphere onto theta = pi/2, so every pixel below the equator sampled the
+    // single texture row v = 0.5 and the preview showed a seam at the equator
+    // with a smeared bottom half. The parity case above cannot catch that: an
+    // untextured sphere shades identically either way. A texture whose red
+    // channel is the vertical coordinate can.
+    {
+        const std::filesystem::path gradient = sbp::test::scratch_file("gpu_uv_gradient.tga");
+        const bool wrote = write_uv_gradient_tga(gradient, 8, 128);
+        check(wrote, "writes the UV gradient probe texture");
+        if (wrote) {
+            sbp::MaterialSet textured;
+            textured.name = "gpu-uv-gradient";
+            sbp::MapBinding base_color;
+            base_color.role = sbp::TextureRole::BaseColor;
+            base_color.path = gradient.string();
+            base_color.relative_path = "uv_gradient.tga";
+            textured.maps.push_back(base_color);
+
+            // tiling 1 keeps v monotonic over the sphere (a repeat count would
+            // wrap it and hide the signal); linear tonemap keeps the measurement
+            // readable.
+            sbp::RenderSettings probe = settings;
+            probe.width = 96;
+            probe.height = 96;
+            probe.spp = 8;
+            probe.tiling = 1.0f;
+            probe.tonemap = sbp::Tonemap::Linear;
+            probe.exposure = 0.0f;
+            probe.normal_strength = 0.0f;
+            probe.height_strength = 0.0f;
+            // Flat ambient only: the direct lobes add a shading gradient strong
+            // enough to mask the texture's own vertical ramp.
+            probe.lighting.key_intensity = 0.0f;
+            probe.lighting.fill_intensity = 0.0f;
+            probe.lighting.rim_intensity = 0.0f;
+            probe.lighting.env_intensity = 0.0f;
+
+            const auto prepared_gpu = gpu.value()->prepare(textured, probe);
+            check(prepared_gpu.ok(),
+                  std::string("prepare() accepts a textured material") +
+                      (prepared_gpu.ok() ? "" : " (" + prepared_gpu.error().message + ")"));
+            auto uv_gpu = gpu.value()->render(probe);
+            check(uv_gpu.ok(), std::string("textured render() produces an image") +
+                                   (uv_gpu.ok() ? "" : " (" + uv_gpu.error().message + ")"));
+
+            sbp::ImageBuffer uv_cpu;
+            bool cpu_rendered = false;
+            if (cpu.ok() && cpu.value()->prepare(textured, probe).ok()) {
+                auto rendered = cpu.value()->render(probe);
+                if (rendered.ok()) {
+                    uv_cpu = std::move(rendered.value().image);
+                    cpu_rendered = true;
+                }
+            }
+            check(cpu_rendered, "CPU renders the textured material");
+
+            if (uv_gpu.ok() && cpu_rendered) {
+                const sbp::ImageBuffer& g = uv_gpu.value().image;
+                const int w = static_cast<int>(g.width);
+                const int h = static_cast<int>(g.height);
+
+                // Red profile down the middle of the sphere, below the equator.
+                // A frozen v leaves this nearly constant; a correct mapping walks
+                // the texture's vertical ramp from the equator to the pole.
+                const auto column_range = [&](const sbp::ImageBuffer& image) {
+                    int low = 255;
+                    int high = 0;
+                    const int y0 = (h * 55) / 100;
+                    const int y1 = (h * 93) / 100;
+                    for (int y = y0; y <= y1; ++y) {
+                        int sum = 0;
+                        int count = 0;
+                        for (int x = w / 2 - 2; x <= w / 2 + 2; ++x) {
+                            const std::size_t index =
+                                (static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                                 static_cast<std::size_t>(x)) *
+                                4u;
+                            sum += static_cast<int>(image.pixels[index]);
+                            ++count;
+                        }
+                        const int mean = (sum + count / 2) / count;
+                        low = mean < low ? mean : low;
+                        high = mean > high ? mean : high;
+                    }
+                    return std::make_pair(low, high);
+                };
+
+                char buffer[200];
+                const auto gpu_range = column_range(g);
+                std::snprintf(buffer, sizeof(buffer),
+                              "%s walks the texture's vertical ramp below the equator "
+                              "(%.0f -> %.0f)",
+                              kGpuLabel, static_cast<double>(gpu_range.first),
+                              static_cast<double>(gpu_range.second));
+                check(gpu_range.second - gpu_range.first > 30, buffer);
+
+                const auto cpu_range = column_range(uv_cpu);
+                std::snprintf(buffer, sizeof(buffer),
+                              "CPU reference walks the texture's vertical ramp below the "
+                              "equator (%.0f -> %.0f)",
+                              static_cast<double>(cpu_range.first),
+                              static_cast<double>(cpu_range.second));
+                check(cpu_range.second - cpu_range.first > 30, buffer);
+
+                const double psnr = rgb_psnr(uv_cpu.pixels, g.pixels);
+                std::snprintf(buffer, sizeof(buffer),
+                              "%s textured render matches the CPU reference (PSNR %.1f dB >= 45)",
+                              kGpuLabel, psnr);
+                check(psnr >= 45.0, buffer);
+            }
+            std::error_code ignored;
+            std::filesystem::remove(gradient, ignored);
         }
     }
 
