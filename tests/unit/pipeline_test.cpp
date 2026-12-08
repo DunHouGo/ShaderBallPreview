@@ -18,6 +18,16 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// The GPU backend this host can actually build: Metal on macOS, Direct3D 12 on
+// Windows. Both are held to the same parity thresholds below.
+#if defined(SBP_HAVE_METAL)
+constexpr const char* kGpuBackend = "metal";
+constexpr const char* kGpuLabel = "Metal";
+#elif defined(SBP_HAVE_D3D12)
+constexpr const char* kGpuBackend = "d3d12";
+constexpr const char* kGpuLabel = "D3D12";
+#endif
+
 int g_failures = 0;
 
 bool resolved_has_bump_fallback(const std::vector<std::string>& warnings) {
@@ -227,8 +237,8 @@ int main() {
         }
     }
 
-#if defined(SBP_HAVE_METAL)
-    // ---- GPU parity: the Metal kernel must match the CPU reference closely
+#if defined(SBP_HAVE_METAL) || defined(SBP_HAVE_D3D12)
+    // ---- GPU parity: the platform GPU kernel must match the CPU reference
     {
         sbp::RenderSettings settings;
         settings.width = 96;
@@ -239,7 +249,7 @@ int main() {
         sbp::BackendSelection cpu_selection;
         cpu_selection.preference = {"cpu"};
         sbp::BackendSelection gpu_selection;
-        gpu_selection.preference = {"metal"};
+        gpu_selection.preference = {kGpuBackend};
 
         // PSNR helper over RGB (alpha excluded).
         auto rgb_psnr = [](const auto& a, const auto& b) {
@@ -259,16 +269,18 @@ int main() {
         auto gpu_backend = sbp::create_backend(gpu_selection);
         if (gpu_backend.ok() && cpu_backend.ok()) {
             check(cpu_backend.value()->prepare(set, settings).ok(), "reference prepares on CPU");
-            check(gpu_backend.value()->prepare(set, settings).ok(), "material prepares on Metal");
+            check(gpu_backend.value()->prepare(set, settings).ok(),
+                  std::string("material prepares on ") + kGpuLabel);
             auto cpu_image = cpu_backend.value()->render(settings);
             auto gpu_image = gpu_backend.value()->render(settings);
-            check(cpu_image.ok() && gpu_image.ok(), "CPU and Metal both render");
+            check(cpu_image.ok() && gpu_image.ok(),
+                  std::string("CPU and ") + kGpuLabel + " both render");
             if (cpu_image.ok() && gpu_image.ok()) {
                 const double psnr = rgb_psnr(cpu_image.value().image.pixels,
                                              gpu_image.value().image.pixels);
                 char buffer[96];
-                std::snprintf(buffer, sizeof(buffer), "Metal matches CPU reference (PSNR %.1f dB >= 40)",
-                              psnr);
+                std::snprintf(buffer, sizeof(buffer),
+                              "%s matches CPU reference (PSNR %.1f dB >= 40)", kGpuLabel, psnr);
                 check(psnr >= 40.0, buffer);
             }
 
@@ -282,19 +294,20 @@ int main() {
             floor_settings.lighting.ground_plane = true;
             auto floor_cpu = cpu_backend.value()->render(floor_settings);
             auto floor_gpu = gpu_backend.value()->render(floor_settings);
-            check(floor_cpu.ok() && floor_gpu.ok(), "CPU and Metal both render with the floor");
+            check(floor_cpu.ok() && floor_gpu.ok(),
+                  std::string("CPU and ") + kGpuLabel + " both render with the floor");
             if (floor_cpu.ok() && floor_gpu.ok()) {
                 const double psnr = rgb_psnr(floor_cpu.value().image.pixels,
                                              floor_gpu.value().image.pixels);
                 char buffer[96];
                 std::snprintf(buffer, sizeof(buffer),
-                              "Metal floor matches CPU (PSNR %.1f dB >= 28)", psnr);
+                              "%s floor matches CPU (PSNR %.1f dB >= 28)", kGpuLabel, psnr);
                 check(psnr >= 28.0, buffer);
             }
             auto again = gpu_backend.value()->render(floor_settings);
             check(again.ok() && floor_gpu.ok() &&
                       again.value().image.pixels == floor_gpu.value().image.pixels,
-                  "Metal renders are bit-exact across runs");
+                  std::string(kGpuLabel) + " renders are bit-exact across runs");
 
             // ---- equirect environment parity (when the sample map is present)
             const std::string env_path =
@@ -306,7 +319,7 @@ int main() {
                 check(cpu_backend.value()->prepare(set, env_settings).ok(),
                       "CPU prepares with an equirect environment");
                 check(gpu_backend.value()->prepare(set, env_settings).ok(),
-                      "Metal prepares with an equirect environment");
+                      std::string(kGpuLabel) + " prepares with an equirect environment");
                 auto env_cpu = cpu_backend.value()->render(env_settings);
                 auto env_gpu = gpu_backend.value()->render(env_settings);
                 check(env_cpu.ok() && env_gpu.ok(), "both backends render with the environment");
@@ -333,7 +346,7 @@ int main() {
                 std::printf("skip : environment sample map not present\n");
             }
         } else {
-            std::printf("skip : Metal backend unavailable on this host\n");
+            std::printf("skip : %s backend unavailable on this host\n", kGpuLabel);
         }
     }
 #endif
@@ -346,32 +359,33 @@ int main() {
         settings.spp = 4;
         settings.lighting.ground_plane = true;
 
-        for (const std::string name : {"cpu", "metal"}) {
-            if (name == "metal" && sbp::available_backends().size() < 2) {
-                std::printf("skip : Metal determinism (backend unavailable)\n");
+        for (const std::string name : {"cpu", kGpuBackend}) {
+            if (name != "cpu" && sbp::available_backends().size() < 2) {
+                std::printf("skip : %s determinism (backend unavailable)\n", kGpuLabel);
                 continue;
             }
-            sbp::BackendSelection selection;
-            selection.preference = {name};
-            selection.allow_cpu_fallback = name == "cpu";
+            sbp::BackendSelection det_selection;
+            det_selection.preference = {name};
+            det_selection.allow_cpu_fallback = name == "cpu";
             std::vector<std::uint64_t> hashes;
             bool ok = true;
-            const fs::path tmp = fs::temp_directory_path() / "sbp_determinism";
-            std::error_code ec;
-            fs::create_directories(tmp, ec);
+            const fs::path det_tmp = fs::temp_directory_path() / "sbp_determinism";
+            std::error_code det_ec;
+            fs::create_directories(det_tmp, det_ec);
             for (int run = 0; run < 10; ++run) {
                 sbp::PreviewRequest request;
                 request.material = set;
                 request.settings = settings;
-                request.output_path = (tmp / (name + "_" + std::to_string(run) + ".png")).string();
-                auto result = sbp::render_preview(request, selection);
+                request.output_path =
+                    (det_tmp / (name + "_" + std::to_string(run) + ".png")).string();
+                auto result = sbp::render_preview(request, det_selection);
                 std::vector<std::uint8_t> bytes;
                 if (!result.ok() || !read_file(request.output_path, bytes)) {
                     ok = false;
                     break;
                 }
                 hashes.push_back(fnv1a(bytes));
-                fs::remove(request.output_path, ec);
+                fs::remove(request.output_path, det_ec);
             }
             bool identical = ok && !hashes.empty();
             for (std::uint64_t hash : hashes) {

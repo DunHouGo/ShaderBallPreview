@@ -35,7 +35,8 @@ void check(bool condition, const std::string& what) {
 }
 
 void write_stub_png(const fs::path& path) {
-    fs::create_directories(path.parent_path());
+    std::error_code mk_ec;
+    fs::create_directories(path.parent_path(), mk_ec);
     const unsigned char signature[12] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 0};
     std::ofstream out(path, std::ios::binary);
     out.write(reinterpret_cast<const char*>(signature), sizeof(signature));
@@ -117,8 +118,13 @@ int main() {
 
     // ---- a fully unrecognized folder is reported, not silently dropped
     {
+        // CJK file names: the literal is UTF-8, so the path must be built through
+        // u8path / u8 literals -- a plain narrow fs::path would reinterpret these
+        // bytes as the ANSI code page on Windows and throw.
         const fs::path cjk = root / "cjk";
-        make_dir(cjk, {"wood_基础色.png", "wood_法线.png"});
+        fs::create_directories(cjk);
+        write_stub_png(cjk / fs::path(u8"wood_基础色.png"));
+        write_stub_png(cjk / fs::path(u8"wood_法线.png"));
         auto report = sbp::detect_folder(root.string(), options);
         check(report.ok(), "detect_folder tolerates unclassifiable names");
         if (report.ok()) {

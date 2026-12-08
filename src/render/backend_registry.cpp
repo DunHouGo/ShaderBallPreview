@@ -2,9 +2,9 @@
 //
 // Backend registry.
 //
-// GPU backends (Metal on macOS, Vulkan/MoltenVK when wired) are scheduled;
-// the CPU backend is always present so the tool, CI and the MCP server can
-// always produce an image.
+// GPU backends (Metal on macOS, Direct3D 12 on Windows, Vulkan/MoltenVK when
+// wired) are scheduled; the CPU backend is always present so the tool, CI and
+// the MCP server can always produce an image.
 // Selection semantics:
 //   - preference is probed in order; entries that are not compiled in are skipped
 //   - a compiled GPU that fails to initialise does not abort the selection:
@@ -22,6 +22,9 @@
 
 #if defined(SBP_HAVE_METAL)
 #include "metal_backend.hpp"
+#endif
+#if defined(SBP_HAVE_D3D12)
+#include "d3d12_backend.hpp"
 #endif
 
 namespace sbp {
@@ -42,6 +45,9 @@ bool gpu_backend_compiled(const std::string& name) {
 #if defined(SBP_HAVE_METAL)
     if (name == "metal") return metal_backend_available();
 #endif
+#if defined(SBP_HAVE_D3D12)
+    if (name == "d3d12") return d3d12_backend_available();
+#endif
     // Vulkan (Windows/macOS via MoltenVK) registers its factory here in M2.3.
     (void)name;
     return false;
@@ -50,6 +56,9 @@ bool gpu_backend_compiled(const std::string& name) {
 Result<std::unique_ptr<IRenderBackend>> make_gpu_backend(const std::string& name) {
 #if defined(SBP_HAVE_METAL)
     if (name == "metal") return make_metal_backend();
+#endif
+#if defined(SBP_HAVE_D3D12)
+    if (name == "d3d12") return make_d3d12_backend();
 #endif
     (void)name;
     return make_error(ErrorCode::GpuUnavailable, "backend has no factory", name);
@@ -61,6 +70,7 @@ std::vector<std::string> available_backends() {
     std::vector<std::string> names;
     if (gpu_backend_compiled("vulkan")) names.emplace_back("vulkan");
     if (gpu_backend_compiled("metal")) names.emplace_back("metal");
+    if (gpu_backend_compiled("d3d12")) names.emplace_back("d3d12");
     names.emplace_back("cpu");
     return names;
 }
@@ -70,7 +80,9 @@ Result<std::unique_ptr<IRenderBackend>> create_backend(const BackendSelection& s
     if (fallback_reason != nullptr) fallback_reason->clear();
 
     std::vector<std::string> preference = selection.preference;
-    if (preference.empty()) preference = {"vulkan", "metal", "cpu"};
+    // Names that are not compiled in are skipped cheaply, so one default list
+    // covers every platform: Metal on macOS, D3D12 on Windows, CPU anywhere.
+    if (preference.empty()) preference = {"vulkan", "metal", "d3d12", "cpu"};
 
     std::string failure;
     for (const auto& name : preference) {

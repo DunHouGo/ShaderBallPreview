@@ -727,7 +727,8 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
             if (wrote.ok()) {
                 set.sidecar_path = wrote.value();
             } else {
-                report.warnings.push_back("sidecar-write-failed: " + wrote.error().context);
+                report.warnings.push_back("sidecar-write-failed: " + wrote.error().context + " (" +
+                                           wrote.error().message + ")");
             }
         }
         report.sets.push_back(std::move(set));

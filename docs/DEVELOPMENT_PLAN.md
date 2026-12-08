@@ -61,7 +61,7 @@
 
 > **2026-12-08 修订（ADR 0003）**：按"轻量 = 最终产物轻"的判据，macOS 改为**平台原生 Metal**
 > （系统框架，0 分发字节），Vulkan/MoltenVK 降为可选后端（loader/MoltenVK 需随包分发）。
-> 当前实现：macOS Metal + CPU；Windows 仍只有 CPU，D3D12 后端待接线。
+> 当前实现：macOS Metal + CPU；Windows Direct3D 12 + CPU（同一份 `SbpPbrParams` 参数块，MSL 与 HLSL 各自实现同一套着色数学）。
 
 ### 2.2 依赖清单（刻意保持最小）
 
@@ -342,7 +342,7 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 |--------|------|------|
 | M0 | 完成 | 两平台构建配置、CI、API 契约、CTest 通过 |
 | M1 | 完成 | `sbp detect` 在 `examples/plank_flooring_04`（Poly Haven 1K）上识别 8 条绑定，profile=polyhaven，conf=1.00；侧车命中 0.68 ms/套（冷 20 ms/套） |
-| M2 | 完成（macOS） | Metal GPU 后端：512²/16spp **7.8 ms**、512²/64spp **17.9 ms**（预算 120 ms）、1024²/32spp 19.1 ms；CPU 参考实现 512²/16spp 29–110 ms；一致性 PSNR 41–67 dB；GPU 初始化失败自动降级 CPU（`fell_back` + `fallback_reason`），`SBP_DISABLE_GPU=1` 可强制走 CPU。Windows GPU（D3D12）未接线 |
+| M2 | 完成（macOS） | Metal GPU 后端：512²/16spp **7.8 ms**、512²/64spp **17.9 ms**（预算 120 ms）、1024²/32spp 19.1 ms；CPU 参考实现 512²/16spp 29–110 ms；一致性 PSNR 41–67 dB；GPU 初始化失败自动降级 CPU（`fell_back` + `fallback_reason`），`SBP_DISABLE_GPU=1` 可强制走 CPU。Windows GPU（D3D12）：512²/16spp **5.0 ms**、256²/36spp 3.6 ms、1024²/64spp 16.8 ms，与 CPU 的 PSNR ≥ 41 dB（无贴图场景逐字节一致） |
 | M2.1 | 完成 | EXR 两级解码：内置 tinyexr（无依赖，NONE/RLE/ZIP/ZIPS/PIZ/PXR24）+ 可选 OpenEXR（DWAA/DWAB）；tiled、Y 通道、EXR 输出（fp32/ZIP） |
 | M2.2 | 完成（macOS） | 读取 PNG/JPG/BMP/TGA/PSD/GIF/HDR/TIFF/EXR；TIFF 内置解码（条带/瓦片、NONE/LZW/Deflate/PackBits、8/16-bit、float32、Predictor 2、灰度/RGB/调色板），LZW 用 libtiff 生成的大图交叉验证；KTX2 仍未覆盖 |
 | M2.3 | 完成（macOS） | Metal 着色器运行时编译（无需离线工具链），已适配 MSL 4 的地址空间规则；Vulkan 按 ADR 0003 降为可选 |

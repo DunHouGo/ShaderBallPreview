@@ -43,7 +43,7 @@ cmake --build --preset macos-release
 
 # 2. 确认可执行体
 ./out/build/macos-release/bin/sbp version
-./out/build/macos-release/bin/sbp backends        # 期望输出 metal / cpu
+./out/build/macos-release/bin/sbp backends        # 期望输出 metal / cpu（Windows: d3d12 / cpu）
 
 # 3. 出一条预览图
 ./out/build/macos-release/bin/sbp render examples/plank_flooring_04 \
@@ -95,6 +95,19 @@ strip -x out/build/macos-lite/bin/sbp
 两者差别只在 **DWAA/DWAB 压缩的 EXR**：精简版读不了，遇到时该绑定给出 `texture-unreadable`
 警告并回退（粗糙度取 `arm.G`、法线用置换图做凹凸）；ZIP/ZIPS/PIZ 等常见 EXR 两者都能读。
 
+Windows（MSVC，需在 "x64 Native Tools Command Prompt" 里执行；Ninja 若不在 `PATH` 就显式给出路径）：
+
+```bat
+cmake --preset windows-msvc-release -DCMAKE_MAKE_PROGRAM=C:\Qt\Tools\Ninja\ninja.exe
+cmake --build --preset windows-msvc-release
+::   产物：out\build\windows-msvc-release\bin\sbp.exe
+::   sbp backends  →  d3d12 / cpu
+```
+
+Direct3D 12 后端在运行时用 `d3dcompiler_47.dll`（系统自带）编译 `shaders/hlsl/` 的内核，不需要
+Windows SDK 之外的运行时；设置 `SBP_ENABLE_D3D12=OFF` 可退回纯 CPU 构建。设
+`SBP_D3D12_DEBUG=1` 会打开 D3D12 调试层，编译/同步问题会打印到调试输出。
+
 没有 Ninja 时（不推荐，但可用来验证编译）：
 
 ```bash
@@ -133,6 +146,7 @@ Samples/plank_flooring_04 示例素材
 | `SBP_BUILD_TESTS` | ON | 单元与端到端测试 |
 | `SBP_WITH_EXR` | ON | 找到 OpenEXR 时启用 DWA/DWAB 解码 |
 | `SBP_ENABLE_METAL` | ON（仅 Apple） | Metal 计算后端 |
+| `SBP_ENABLE_D3D12` | ON（仅 Windows） | Direct3D 12 计算后端（`d3dcompiler_47` 运行时编译 HLSL） |
 | `SBP_ENABLE_VULKAN` | OFF | Vulkan 后端（按 ADR 0003 降为可选，尚未接线） |
 | `SBP_WERROR` | OFF | 警告即错误（预设已开启） |
 | `SBP_BUILD_PYTHON` / `SBP_BUILD_MCP` | OFF | M4 的 Python 绑定与 MCP 服务器，骨架未落地前预设不启用 |
@@ -140,7 +154,7 @@ Samples/plank_flooring_04 示例素材
 预设有：`macos-release`、`macos-debug`、`macos-lite`、`windows-msvc-release`、`windows-msvc-debug`、
 `windows-msvc-lite`、`bench`。
 
-> Windows 目前只有 CPU 后端（D3D12 未接线），构建可用但不提供 `sbp-gui`。
+> Windows 走 Direct3D 12 计算后端（`--backend d3d12`），不需要额外运行时；`sbp-gui` 仍然只有 macOS 版本。
 
 ---
 
@@ -307,13 +321,14 @@ sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
 include/sbp/       公共头文件（唯一对外契约：api.hpp、material、backend、settings_io…）
 src/
   cli/             命令行入口
-  gui/             图形编辑器（Dear ImGui + Metal，独立目标 sbp-gui）
+  gui/             图形编辑器（Dear ImGui + Metal，独立目标 sbp-gui，仅 macOS）
   core/            Result/日志/版本
   pbr/             识别、方言规则编译、侧车读写
-  render/          CPU 与 Metal 后端、环境贴图、EXR/TIFF 解码、设置 JSON
+  render/          CPU / Metal / Direct3D 12 后端、环境贴图、EXR/TIFF 解码、设置 JSON
   batch/           批量引擎
 profiles/          命名方言规则（JSON，数据驱动）
 shaders/metal/     MSL 内核（构建期嵌入，运行时编译）
+shaders/hlsl/      HLSL 计算内核（同一套参数块的 D3D12 实现）
 third_party/       stb、nlohmann/json、tinyexr、miniz、Dear ImGui（均无运行时依赖）
 assets/envmaps/    内置影棚环境贴图（CC0）
 examples/          真实素材示例（Poly Haven, CC0）与可复现脚本
@@ -348,7 +363,7 @@ TIFF 报错会说明具体不支持项（CMYK、分平面等），转成 PNG/EXR
 若素材本身起伏很小（如平板木材 ±0.07），属于素材特征。
 
 **Q：渲染很慢？**
-macOS 默认走 Metal（512²/16spp 约 8 ms）。若 `--json` 显示 `backend=cpu`，检查是否设置了
+macOS 默认走 Metal（512²/16spp 约 8 ms），Windows 默认走 Direct3D 12（同规格约 5 ms，CPU 约 47 ms）。若 `--json` 显示 `backend=cpu`，检查是否设置了
 `SBP_DISABLE_GPU`、或看 `fallback_reason`。批量慢先看 `--max-in-flight`（默认 2 会限制并发，
 Apple Silicon 上可设 `4` 或 `0`）与贴图分辨率。
 
@@ -363,7 +378,7 @@ Apple Silicon 上可设 `4` 或 `0`）与贴图分辨率。
 ## 开发与测试
 
 ```bash
-# 全量测试（当前 7 项：smoke / 管线 / 贴图格式 / 批量 / 设置 JSON / 预设 / 识别回归）
+# 全量测试（当前 8 项：smoke / 管线 / 贴图格式 / 批量 / 设置 JSON / 预设 / 识别回归 / GPU 后端）
 ctest --test-dir out/build/macos-release --output-on-failure
 
 # 指定单项
@@ -372,6 +387,7 @@ ctest --test-dir out/build/macos-release --output-on-failure
 ./out/build/macos-release/tests/sbp_settings_tests     # 设置 JSON
 ./out/build/macos-release/tests/sbp_preset_tests       # 预设 schema / 作用域 / 名称清洗
 ./out/build/macos-release/tests/sbp_detect_tests       # 识别回归（4K 大小写 / 残干 / 深度）
+./out/build/macos-release/tests/sbp_gpu_tests          # GPU 后端：枚举 / 布局契约 / 退化尺寸 / 与 CPU 的 PSNR
 
 # GUI 布局回归（离屏渲染 UI 并保存 PNG）
 sbp-gui --capture /tmp/ui.png --frames 150
@@ -399,7 +415,7 @@ CPU 256²/32spp 约 28 ms；批量 1000 套 96 图/s。
 - [M2/M3 完成汇报](docs/M2_M3_REPORT.md) — 实测数据、验收对照与已知风险
 - [PBR 命名与识别算法](docs/PBR_RECOGNITION.md)
 - [性能基准方案](docs/BENCHMARK_PLAN.md)
-- ADR：[0001 渲染后端](docs/adr/0001-render-backend.md)、[0002 Metal 后端](docs/adr/0002-metal-backend.md)、[0003 轻量产物取舍](docs/adr/0003-lightweight-artifact.md)、[0004 Rust 改写评估](docs/adr/0004-rust-rewrite-assessment.md)
+- ADR：[0001 渲染后端](docs/adr/0001-render-backend.md)、[0002 Metal 后端](docs/adr/0002-metal-backend.md)、[0003 轻量产物取舍](docs/adr/0003-lightweight-artifact.md)、[0004 Rust 改写评估](docs/adr/0004-rust-rewrite-assessment.md)、[0005 Direct3D 12 后端](docs/adr/0005-d3d12-backend.md)
 
 许可：MIT（仓库根 `LICENSE` 文件待补）。第三方库遵循各自许可（stb 公共领域、nlohmann/json MIT、tinyexr BSD-3、miniz MIT、Dear ImGui MIT）。
 示例素材 `examples/plank_flooring_04` 来自 Poly Haven，CC0。

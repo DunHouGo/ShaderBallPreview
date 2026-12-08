@@ -16,6 +16,15 @@
 
 #if defined(__APPLE__) || defined(__linux__)
 #include <sys/resource.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <psapi.h>
 #endif
 
 #include "sbp/core/log.hpp"
@@ -144,6 +153,11 @@ std::uint64_t peak_rss_bytes() {
     struct rusage usage {};
     if (getrusage(RUSAGE_SELF, &usage) == 0) {
         return static_cast<std::uint64_t>(usage.ru_maxrss) * 1024ull;   // KiB on Linux
+    }
+#elif defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS counters{};
+    if (::GetProcessMemoryInfo(::GetCurrentProcess(), &counters, sizeof(counters)) != 0) {
+        return static_cast<std::uint64_t>(counters.PeakWorkingSetSize);
     }
 #endif
     return 0;

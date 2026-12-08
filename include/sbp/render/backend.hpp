@@ -125,7 +125,7 @@ public:
 
 /// Backend selection: tries GPU backends in preference order, then CPU.
 struct BackendSelection {
-    std::vector<std::string> preference = {"vulkan", "metal", "cpu"};
+    std::vector<std::string> preference = {"vulkan", "metal", "d3d12", "cpu"};
     bool allow_cpu_fallback = true;
     std::uint32_t gpu_index = 0;
 };

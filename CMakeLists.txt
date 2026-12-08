@@ -37,6 +37,13 @@ if(APPLE)
 else()
     set(SBP_ENABLE_METAL OFF)
 endif()
+# D3D12 needs the Windows SDK and the DirectX 12 runtime that ships with Windows
+# 10/11, so the backend compiles the HLSL at startup instead of shipping a .cso.
+if(WIN32)
+    option(SBP_ENABLE_D3D12 "Build the Direct3D 12 compute backend (Windows GPUs)" ON)
+else()
+    set(SBP_ENABLE_D3D12 OFF)
+endif()
 option(SBP_WERROR         "Treat warnings as errors"              OFF)
 
 # ---------------------------------------------------------------- git revision
@@ -104,6 +111,33 @@ if(APPLE AND SBP_ENABLE_METAL)
     message(STATUS "Metal backend: enabled (runtime shader compilation)")
 endif()
 
+# ---------------------------------------------------------------- optional D3D12
+# Same contract as Metal: the kernel is embedded as text and compiled by
+# D3DCompile on first use, so a build machine needs no fxc.exe and the install
+# carries no shader blobs.
+set(SBP_D3D12_SOURCES "")
+set(SBP_HAVE_D3D12 OFF)
+if(WIN32 AND SBP_ENABLE_D3D12)
+    set(SBP_D3D12_GEN_DIR "${CMAKE_BINARY_DIR}/generated")
+    set(SBP_D3D12_SOURCE_HEADER "${SBP_D3D12_GEN_DIR}/pbr_preview_hlsl.h")
+    add_custom_command(
+        OUTPUT "${SBP_D3D12_SOURCE_HEADER}"
+        COMMAND ${CMAKE_COMMAND}
+                "-DSBP_PARAMS_HEADER=${PROJECT_SOURCE_DIR}/shaders/metal/pbr_params.h"
+                "-DSBP_KERNEL=${PROJECT_SOURCE_DIR}/shaders/hlsl/pbr_preview.hlsl"
+                "-DOUTPUT=${SBP_D3D12_SOURCE_HEADER}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/EmbedHLSL.cmake"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/metal/pbr_params.h"
+                "${PROJECT_SOURCE_DIR}/shaders/hlsl/pbr_preview.hlsl"
+                "${PROJECT_SOURCE_DIR}/cmake/EmbedHLSL.cmake"
+        COMMENT "Embedding HLSL shader source"
+        VERBATIM)
+
+    list(APPEND SBP_D3D12_SOURCES src/render/d3d12_backend.cpp "${SBP_D3D12_SOURCE_HEADER}")
+    set(SBP_HAVE_D3D12 ON)
+    message(STATUS "Direct3D 12 backend: enabled (runtime shader compilation)")
+endif()
+
 # ---------------------------------------------------------------- core library
 find_package(Threads REQUIRED)
 
@@ -128,6 +162,7 @@ add_library(sbp_core STATIC
     src/batch/batch.cpp
     ${SBP_EXR_SOURCES}
     ${SBP_METAL_SOURCES}
+    ${SBP_D3D12_SOURCES}
 )
 
 target_include_directories(sbp_core
@@ -173,20 +208,47 @@ if(SBP_HAVE_METAL)
         PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 
+if(SBP_HAVE_D3D12)
+    target_compile_definitions(sbp_core PUBLIC SBP_HAVE_D3D12=1)
+    target_include_directories(sbp_core PRIVATE
+        "${PROJECT_SOURCE_DIR}/shaders/metal"
+        "${SBP_D3D12_GEN_DIR}")
+    # d3d12/dxgi are OS components (no redistribution); d3dcompiler_47 ships with
+    # every supported Windows build, which is what makes runtime HLSL viable.
+    target_link_libraries(sbp_core PRIVATE d3d12 dxgi d3dcompiler)
+    # NOMINMAX keeps the windows.h min/max macros away from std::min/std::max.
+    target_compile_definitions(sbp_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
+# ---------------------------------------------------------------- warnings
+# One interface target so every first-party binary shares the same flags. The
+# tests carry UTF-8 sources and would otherwise be parsed with the machine's
+# code page on Windows (/utf-8 is required, not cosmetic).
+add_library(sbp_flags INTERFACE)
 if(MSVC)
-    target_compile_options(sbp_core PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    target_compile_options(sbp_flags INTERFACE /W4 /permissive- /Zc:__cplusplus /utf-8)
+    # std::getenv trips C4996 under /W4 + /WX; the tool only ever reads env vars.
+    target_compile_definitions(sbp_flags INTERFACE _CRT_SECURE_NO_WARNINGS)
     if(SBP_WERROR)
-        target_compile_options(sbp_core PRIVATE /WX)
+        target_compile_options(sbp_flags INTERFACE /WX)
     endif()
 else()
-    target_compile_options(sbp_core PRIVATE -Wall -Wextra -Wpedantic
-                                             -Wshadow -Wconversion -Wsign-conversion)
+    target_compile_options(sbp_flags INTERFACE -Wall -Wextra -Wpedantic
+                                                -Wshadow -Wconversion -Wsign-conversion)
     if(SBP_WERROR)
-        target_compile_options(sbp_core PRIVATE -Werror)
+        target_compile_options(sbp_flags INTERFACE -Werror)
     endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(sbp_core PRIVATE -fno-omit-frame-pointer)
+        target_compile_options(sbp_flags INTERFACE -fno-omit-frame-pointer)
     endif()
+endif()
+
+target_link_libraries(sbp_core PRIVATE sbp_flags)
+
+# tinyexr is a vendored header whose template instantiations land in this
+# translation unit, where /external:W0 cannot mute them.
+if(MSVC)
+    set_source_files_properties(src/render/exr_tiny.cpp PROPERTIES COMPILE_OPTIONS "/w")
 endif()
 
 # ---------------------------------------------------------------- GUI
@@ -218,7 +280,7 @@ if(APPLE AND SBP_BUILD_GUI)
         PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 
     add_executable(sbp-gui src/gui/main.mm)
-    target_link_libraries(sbp-gui PRIVATE sbp_core sbp_imgui)
+    target_link_libraries(sbp-gui PRIVATE sbp_core sbp_imgui sbp_flags)
     target_include_directories(sbp-gui PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
     set_source_files_properties(src/gui/main.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     set_target_properties(sbp-gui PROPERTIES
@@ -230,7 +292,7 @@ endif()
 if(SBP_BUILD_CLI)
     add_executable(sbp src/cli/main.cpp)
     target_include_directories(sbp PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
-    target_link_libraries(sbp PRIVATE sbp_core)
+    target_link_libraries(sbp PRIVATE sbp_core sbp_flags)
     set_target_properties(sbp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
 

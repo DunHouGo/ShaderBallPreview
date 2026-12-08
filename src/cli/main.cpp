@@ -98,7 +98,7 @@ void print_usage() {
         "  --max-depth <n>     Directory recursion depth, 0..64 (default: 3)\n"
         "  --refresh           Ignore cached .pbr.json and re-detect\n"
         "  --no-cache          Do not read or write sidecars\n"
-        "  --backend <name>    vulkan|metal|cpu (default: auto, GPU first)\n"
+        "  --backend <name>    metal|d3d12|cpu (default: auto, GPU first)\n"
         "  -h, --help          Show this help\n",
         sbp::kProjectName, sbp::kVersion);
 }

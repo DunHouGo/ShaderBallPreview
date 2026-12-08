@@ -3,6 +3,7 @@
 // M0 smoke test: verifies the toolchain, the Result<T> contract and the
 // backend registry contract. Replaced by Catch2 suites in M1.
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -35,17 +36,19 @@ int main() {
     check(!bad.ok(), "Result<int> reports failure");
     check(bad.error().code == sbp::ErrorCode::NotFound, "error code is preserved");
 
+    const auto names = sbp::available_backends();
+    check(!names.empty(), "backends list is never empty");
+
     const sbp::BackendSelection sel;
     const auto backend = sbp::create_backend(sel);
     check(backend.ok(), "a render backend is instantiable (GPU-first, CPU fallback)");
     if (backend.ok()) {
         const std::string backend_name = backend.value()->name();
-        check(backend_name == "metal" || backend_name == "cpu",
+        // Platform-agnostic: whatever the host offers is fine, but the picked
+        // backend must be one the registry advertises.
+        check(std::find(names.begin(), names.end(), backend_name) != names.end(),
               "selection resolves to a compiled backend (GPU first, CPU fallback)");
     }
-
-    const auto names = sbp::available_backends();
-    check(!names.empty(), "backends list is never empty");
 
     if (g_failures == 0) {
         std::printf("\nall smoke checks passed\n");

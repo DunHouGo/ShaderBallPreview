@@ -124,7 +124,7 @@ sbp batch examples --out examples/out/batch --json
    
    两者现在直接参与着色；`disp_1k.png`（16-bit）继续提供大尺度沟槽，与法线**叠加**。
    未启用 OpenEXR 时会回退：Roughness ← `arm.G`，Normal ← 置换凹凸，并给出 `texture-unreadable` 警告。
-2. **GPU**：macOS 默认走 Metal 计算后端（Apple Silicon 512²/16spp ≈ 6 ms，纯色背景），无需窗口；`--backend cpu` 可切到参考实现做像素对比。Windows 目前只有 CPU 后端，Vulkan 待接线。
+2. **GPU**：macOS 默认走 Metal 计算后端（Apple Silicon 512²/16spp ≈ 6 ms，纯色背景），无需窗口；`--backend cpu` 可切到参考实现做像素对比。Windows 走 Direct3D 12 计算后端（512²/16spp ≈ 5 ms），同样可用 `--backend cpu` 做对照。
 3. **地面**：默认关闭（纯色/透明背景才是产出默认值）；`--floor` 开启影棚地面与接触阴影，成本约 3 倍。
 3. **法线约定**：`nor_gl` → `opengl`；若换成 `nor_dx`，侧车会记录 `directx`，渲染前自动翻转绿通道。
 

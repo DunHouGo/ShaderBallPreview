@@ -1,7 +1,7 @@
 # 使用手册
 
 > 适用于 v0.0.1 当前实现：识别、侧车缓存、单图/批量渲染、灯光控制、macOS Metal GPU 后端、批量续跑均已可用。
-> Windows 平台的 GPU 后端（D3D12）尚未接线，Windows 上走 CPU 后端。
+> Windows 平台走 Direct3D 12 计算后端（`--backend d3d12`），与 macOS 的 Metal 后端共用同一份参数块与着色数学；两者不可用时自动降级到 CPU。
 
 ---
 
@@ -438,7 +438,7 @@ sbp render path/to/set/textures/set.pbr.json --out preview.png
 
 | 项 | 支持 |
 |----|------|
-| 平台 | macOS 13+（arm64/x86_64）、Windows 10/11 x64（Windows 走 CPU 后端） |
+| 平台 | macOS 13+（arm64/x86_64，Metal）、Windows 10/11 x64（Direct3D 12） |
 | 读取 | PNG（8/16-bit）、JPEG、BMP、TGA、PSD、GIF、HDR、**TIFF**、EXR* |
 | 输出 | PNG、JPG、BMP、EXR |
 | 暂不支持 | KTX2 |

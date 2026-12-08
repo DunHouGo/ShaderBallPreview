@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "sbp/pbr/serializer.hpp"
 
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -203,7 +204,11 @@ Result<bool> write_sidecar_to(const MaterialSet& set, const fs::path& path,
     tmp += ".tmp";
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) return make_error(ErrorCode::IoError, "cannot open for write", tmp.string());
+        if (!out) {
+            return make_error(ErrorCode::IoError,
+                              std::string("cannot open for write (errno ") + std::to_string(errno) + ")",
+                              tmp.string());
+        }
         out << text << '\n';
         if (!out) return make_error(ErrorCode::IoError, "write failed", tmp.string());
     }

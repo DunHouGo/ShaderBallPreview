@@ -80,7 +80,7 @@ void compare_fixture(const std::string& file, const sbp::Texture2D& reference, d
 int main() {
     const fs::path base = data_dir();
     if (!fs::exists(base / "tiff" / "pattern.png")) {
-        std::fprintf(stderr, "FAIL: fixtures missing under %s\n", base.c_str());
+        std::fprintf(stderr, "FAIL: fixtures missing under %s\n", base.string().c_str());
         return 1;
     }
 
