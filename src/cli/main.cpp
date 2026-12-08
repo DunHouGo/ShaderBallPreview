@@ -81,7 +81,7 @@ void print_usage() {
         "  --tiling <f>          UV repeats across the ball       (default 3)\n"
         "  --exposure <stops>    Exposure in stops                (default 1.4)\n"
         "  --tonemap <name>      aces|agx|reinhard|linear         (default agx)\n"
-        "  --bg <mode>           solid|transparent|gradient       (default solid)\n"
+        "  --bg <mode>           solid|transparent|gradient      (default transparent)\n"
         "  --bg-color <hex>      Backdrop colour for solid mode   (default 181818)\n"
         "  --floor / --no-floor  Force the ground plane on / off  (transparent: off)\n"
         "  --normal-strength <f> Normal map strength              (default 1.0)\n"

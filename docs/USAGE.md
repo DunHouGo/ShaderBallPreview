@@ -165,7 +165,7 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 | `--tiling <f>` | 2.0 | UV 在球面上的重复次数 |
 | `--normal-strength <f>` | 1.0 | 法线图强度，0 关闭 |
 | `--height-strength <f>` | 0.35 | 置换图转凹凸的强度；与法线图**叠加**而非替代（0 关闭） |
-| `--bg solid｜transparent｜gradient` | solid | 背景模式 |
+| `--bg solid｜transparent｜gradient` | transparent | 背景模式；默认输出透明底（alpha） |
 | `--bg-color <hex>` | 17191D | 纯色背景，按 **sRGB 十六进制**精确输出 |
 | `--floor` / `--no-floor` | 关 | 影棚地面与接触阴影；`transparent` 下必须显式 `--floor` 才开启 |
 
@@ -188,14 +188,15 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 | `transparent` | 背景像素 `RGBA = (0,0,0,0)`，球体边缘按覆盖率合成 alpha，可直接合成到任意底图 |
 | `gradient` | 竖直渐变（显示空间取值），配合 `--floor` 得到影棚观感 |
 
-地面在 `solid`/`gradient` 下可选（默认关闭），其远端淡出目标就是背景色，因此不会出现地平线接缝；
-在 `transparent` 下默认关闭——否则地面会变成覆盖下半屏的不透明薄片。
+地面在所有背景下默认关闭（`--floor` 显式开启），其远端淡出目标就是背景色，因此在
+`solid`/`gradient` 下不会出现地平线接缝；在 `transparent` 下尤其建议保持关闭——否则地面会变成
+覆盖下半屏的不透明薄片。
 
 ### 后端
 
 | 选项 | 说明 |
 |------|------|
-| `--backend metal｜cpu` | 缺省按 `vulkan → metal → cpu` 探测；GPU 编译进来但初始化失败时自动降级 CPU 并记录原因 |
+| `--backend metal｜d3d12｜cpu` | 缺省按 `vulkan → metal → d3d12 → cpu` 探测；GPU 编译进来但初始化失败时自动降级 CPU 并记录原因 |
 | `--json` | 输出含 `stats.backend / device / cpu_ms / gpu_ms / fell_back / fallback_reason / warnings` |
 
 强制走 CPU（CI / 无显卡服务器）：

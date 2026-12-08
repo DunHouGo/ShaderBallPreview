@@ -8,6 +8,8 @@
 //   - max_depth is honoured and truncation is reported, never silent
 //   - a folder where nothing classifies is reported as unrecognized-group
 //   - auto_accept_confidence / max_files_per_set are actually wired up
+//   - one material shipped at 1k/2k/4k (token at either end of the name) parses
+//     as a single set whose primary map is the highest resolution
 //
 // Only the 8-byte PNG signature is written: detection reads headers, not pixels.
 
@@ -228,6 +230,54 @@ int main() {
             }
         }
         check(too_many, "max_files_per_set flags oversized groups");
+    }
+
+    // ---- one material shipped at several resolutions parses as a single set
+    {
+        const fs::path inner = root / "res_inner";
+        make_dir(inner, {"brick_1k_basecolor.png", "brick_2k_basecolor.png",
+                         "brick_4k_basecolor.png", "brick_2k_normal.png",
+                         "brick_1k_roughness.png"});
+        auto report = sbp::detect_folder(inner.string(), options);
+        check(report.ok(), "mixed-resolution detection succeeds");
+        if (report.ok()) {
+            check(report.value().stats.sets_found == 1,
+                  "resolution tokens inside the name keep one set");
+            const sbp::MaterialSet* set = find_by_dir(report.value(), inner);
+            if (set != nullptr) {
+                const auto* base = set->find(sbp::TextureRole::BaseColor);
+                check(base != nullptr, "the variant set binds a base colour");
+                if (base != nullptr) {
+                    check(base->relative_path == "brick_4k_basecolor.png",
+                          "the highest resolution variant wins");
+                    check(base->resolution == 4096, "the winning resolution is recorded");
+                }
+                const auto* normal = set->find(sbp::TextureRole::Normal);
+                check(normal != nullptr && normal->resolution == 2048,
+                      "each role keeps its own resolution");
+                check(count_role(*set, sbp::TextureRole::BaseColor) == 3,
+                      "the losing variants stay as alternates");
+                check(has_warning(set->warnings, "resolution-variant"),
+                      "a resolution-variant warning names the choice");
+            }
+        }
+
+        // The same rule applies to trailing tokens (`diff_1k`), which is the
+        // layout the naming profiles emit.
+        const fs::path tail = root / "res_tail";
+        make_dir(tail, {"stone_diff_1k.png", "stone_diff_2k.png", "stone_nor_gl_1k.png",
+                        "stone_rough_1k.png"});
+        auto tail_report = sbp::detect_folder(tail.string(), options);
+        check(tail_report.ok(), "trailing-resolution detection succeeds");
+        if (tail_report.ok()) {
+            check(tail_report.value().stats.sets_found == 1, "trailing variants keep one set");
+            const sbp::MaterialSet* set = find_by_dir(tail_report.value(), tail);
+            if (set != nullptr) {
+                const auto* base = set->find(sbp::TextureRole::BaseColor);
+                check(base != nullptr && base->relative_path == "stone_diff_2k.png",
+                      "trailing variants resolve to the highest resolution");
+            }
+        }
     }
 
     fs::remove_all(root, ec);

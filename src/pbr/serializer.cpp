@@ -139,6 +139,7 @@ json set_to_json(const MaterialSet& set, const SerializeOptions& options) {
                        : binding.channel_mask == 0x4 ? "B"
                                                      : "A";
         if (options.write_evidence) m["evidence"] = binding.evidence;
+        if (binding.resolution > 0) m["resolution"] = binding.resolution;
         if (binding.role == TextureRole::Normal) {
             const std::string ev = binding.evidence + binding.relative_path;
             const bool dx = ev.find("dx") != std::string::npos ||
@@ -292,6 +293,7 @@ Result<MaterialSet> read_sidecar(const fs::path& path) {
                 binding.confidence = m.value("confidence", 0.0f);
                 binding.matched_rule = m.value("rule", "");
                 binding.evidence = m.value("evidence", "");
+                binding.resolution = m.value("resolution", 0);
                 const std::string channel = m.value("channel", "RGB");
                 binding.channel_mask = channel == "R"   ? 0x1
                                        : channel == "G" ? 0x2

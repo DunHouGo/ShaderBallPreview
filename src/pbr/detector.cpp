@@ -86,13 +86,23 @@ std::vector<std::string> split_tokens(const std::string& stem) {
     return tokens;
 }
 
-bool is_resolution_token(const std::string& token_lower) {
-    static const std::unordered_map<std::string, bool> kRes{
-        {"1k", true},  {"2k", true},  {"4k", true},  {"8k", true},  {"16k", true},
-        {"512", true}, {"1024", true}, {"2048", true}, {"4096", true}, {"8192", true},
-        {"1024px", true}, {"2048px", true}, {"4096px", true},
+/// Pixel size encoded by a resolution token (`2k`, `2048`, `4K`, `1024px`), or 0
+/// when the token is not one. The numeric value is what orders resolution
+/// variants, so `16k` correctly ranks above `8k` (string ordering would not).
+int resolution_of_token(const std::string& token_lower) {
+    static const std::unordered_map<std::string, int> kRes{
+        {"512", 512},     {"1k", 1024},   {"1024", 1024}, {"1024px", 1024},
+        {"2k", 2048},     {"2048", 2048}, {"2048px", 2048},
+        {"4k", 4096},     {"4096", 4096}, {"4096px", 4096},
+        {"8k", 8192},     {"8192", 8192},
+        {"16k", 16384},
     };
-    return kRes.count(token_lower) > 0;
+    const auto it = kRes.find(token_lower);
+    return it == kRes.end() ? 0 : it->second;
+}
+
+bool is_resolution_token(const std::string& token_lower) {
+    return resolution_of_token(token_lower) != 0;
 }
 
 std::string join_tokens(const std::vector<std::string>& tokens, std::size_t begin) {
@@ -252,6 +262,7 @@ struct ScannedFile {
     ColorSpace colorspace = ColorSpace::Linear;
     float profile_bonus = 0.0f;
     bool had_resolution = false;
+    int resolution = 0;                // pixels, from any `_1k` / `_2048` style token
     std::vector<ChannelRole> packed;
 };
 
@@ -363,11 +374,36 @@ void finalize_residual(ScannedFile& file) {
     file.residual_key = strip_separators(file.residual_display);
 }
 
+/// Drops trailing resolution tokens before role matching: the alias table is
+/// keyed on the token tail, so `diff_1k` only matches once `1k` is gone. The
+/// decoded pixel size is kept on the file for resolution-variant ordering.
 void strip_resolution_tokens(ScannedFile& file) {
-    while (!file.tokens.empty() && is_resolution_token(lower_copy(file.tokens.back()))) {
+    while (!file.tokens.empty()) {
+        const int pixels = resolution_of_token(lower_copy(file.tokens.back()));
+        if (pixels == 0) break;
         file.tokens.pop_back();
         file.had_resolution = true;
+        file.resolution = std::max(file.resolution, pixels);
     }
+}
+
+/// The same tokens can also sit in the middle (`brick_2k_basecolor`). Removing
+/// them after matching keeps the residual -- and therefore the set grouping --
+/// independent of the resolution, so one material shipped at 1k/2k/4k parses as
+/// a single set with resolution variants instead of one set per resolution.
+void strip_inner_resolution_tokens(ScannedFile& file) {
+    std::vector<std::string> kept;
+    kept.reserve(file.tokens.size());
+    for (auto& token : file.tokens) {
+        const int pixels = resolution_of_token(lower_copy(token));
+        if (pixels == 0) {
+            kept.push_back(std::move(token));
+            continue;
+        }
+        file.had_resolution = true;
+        file.resolution = std::max(file.resolution, pixels);
+    }
+    file.tokens = std::move(kept);
 }
 
 bool is_ignored_name(const std::string& lower_name) {
@@ -465,6 +501,7 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
                 binding.matched_rule = file.rule_id;
                 binding.evidence = file.evidence + "#" + std::to_string(channel.mask);
                 binding.channel_mask = channel.mask;
+                binding.resolution = file.resolution;
                 set.maps.push_back(std::move(binding));
             }
             continue;
@@ -477,16 +514,23 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
         binding.confidence = std::min(1.0f, file.confidence + file.profile_bonus);
         binding.matched_rule = file.rule_id;
         binding.evidence = file.evidence;
+        binding.resolution = file.resolution;
         set.maps.push_back(std::move(binding));
     }
 
     // Conflicts: keep every binding, ordered so the primary comes first.
+    // Resolution variants (the same material shipped at 1k/2k/4k) are ordered
+    // largest-first, so `find(role)` -- and therefore every backend -- always
+    // gets the highest resolution available. relative_path breaks the remaining
+    // ties so the choice never depends on directory scan order.
     std::stable_sort(set.maps.begin(), set.maps.end(), [](const MapBinding& a, const MapBinding& b) {
         if (a.role != b.role) return static_cast<int>(a.role) < static_cast<int>(b.role);
+        if (a.resolution != b.resolution) return a.resolution > b.resolution;
         const bool a_packed = a.channel_mask != 0xF;
         const bool b_packed = b.channel_mask != 0xF;
         if (a_packed != b_packed) return !a_packed;   // dedicated map beats packed map
-        return a.confidence > b.confidence;
+        if (a.confidence != b.confidence) return a.confidence > b.confidence;
+        return a.relative_path < b.relative_path;
     });
 
     std::set<std::string> seen_roles;
@@ -496,6 +540,40 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
         if (!seen_roles.insert(key).second) {
             set.warnings.push_back("duplicate-binding: " + binding.relative_path);
         }
+    }
+
+    // Report which resolution won when a role has more than one variant, so a
+    // 1k/2k/4k drop is visible instead of silently resolving to whatever the
+    // directory scan happened to see first.
+    {
+        std::vector<std::string> reported;
+        for (std::size_t i = 0; i < set.maps.size();) {
+            std::size_t j = i;
+            while (j < set.maps.size() && set.maps[j].role == set.maps[i].role) ++j;
+            const auto& primary = set.maps[i];
+            bool distinct = false;
+            for (std::size_t k = i + 1; k < j; ++k) {
+                if (set.maps[k].relative_path != primary.relative_path) distinct = true;
+            }
+            if (distinct) {
+                std::string line = "resolution-variant: " + std::string(to_string(primary.role)) +
+                                   " uses " + primary.relative_path;
+                if (primary.resolution > 0) {
+                    line += " (" + std::to_string(primary.resolution) + "px)";
+                }
+                line += "; alternates:";
+                for (std::size_t k = i + 1; k < j; ++k) {
+                    if (set.maps[k].relative_path == primary.relative_path) continue;
+                    line += " " + set.maps[k].relative_path;
+                    if (set.maps[k].resolution > 0) {
+                        line += " (" + std::to_string(set.maps[k].resolution) + "px)";
+                    }
+                }
+                reported.push_back(std::move(line));
+            }
+            i = j;
+        }
+        for (auto& line : reported) set.warnings.push_back(std::move(line));
     }
 
     // Unmatched files are reported rather than silently dropped.
@@ -675,6 +753,7 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
                 file.role = TextureRole::Unknown;
             }
         }
+        strip_inner_resolution_tokens(file);
         finalize_residual(file);
 
         GroupKey key;

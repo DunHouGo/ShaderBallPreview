@@ -45,9 +45,9 @@ const char* bg_name(BgMode mode) {
 }
 
 BgMode bg_from_name(const std::string& name) {
-    if (name == "transparent") return BgMode::Transparent;
+    if (name == "solid") return BgMode::Solid;
     if (name == "gradient") return BgMode::Gradient;
-    return BgMode::Solid;
+    return BgMode::Transparent;   // unknown / missing -> the RenderSettings default
 }
 
 float read_float(const json& parent, const char* key, float fallback) {

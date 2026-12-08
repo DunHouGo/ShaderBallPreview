@@ -67,9 +67,11 @@ struct RenderSettings {
     float tiling = 3.0f;              // UV repeat count over the sphere
     float normal_strength = 1.0f;     // normal map intensity (0 disables)
     float height_strength = 0.15f;    // displacement-as-bump intensity
-    // Catalogue-friendly default: a flat backdrop colour instead of the studio
-    // gradient. Use BgMode::Transparent for alpha output (floor is disabled there).
-    BgMode background = BgMode::Solid;
+    // Cut-out by default: the preview is a product shot, so it ships with an
+    // alpha channel instead of a baked backdrop. BgMode::Solid / ::Gradient
+    // bake a backdrop and drop the alpha; the ground plane is off by default
+    // because it would fill the transparent area with an opaque sheet.
+    BgMode background = BgMode::Transparent;
     float bg_color[3] = {0.0932f, 0.0932f, 0.0932f};   // ~#181818 neutral dark grey
     CameraSettings camera;
     LightingSettings lighting;

@@ -228,11 +228,11 @@ sbp version             # 版本与构建信息
 `sbp --help` 有完整参数表。最常用的几组：
 
 ```bash
-# 目录/缩略图风格：纯色背景、无地面
+# 默认：透明底（alpha，无地面），可直接叠到任意底图
 sbp render examples/plank_flooring_04 --out renders/a.png --width 512 --spp 16
 
-# 透明背景（alpha，自动关地面），可直接叠到任意底图
-sbp render examples/plank_flooring_04 --out renders/b.png --bg transparent
+# 目录/缩略图风格：纯色背景、无地面
+sbp render examples/plank_flooring_04 --out renders/b.png --bg solid
 
 # 影棚风格：渐变背景 + 地面接触阴影
 sbp render examples/plank_flooring_04 --out renders/c.png --bg gradient --floor
@@ -311,7 +311,17 @@ sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
 | `polygon` | `brick_wall_02-basecolor-2K.jpg` | 无 |
 | `generic` | 任意布局，仅尾部 token 匹配 | 无 |
 
-分辨率 token（`1k/2k/4k/…`、`1024…8192`）必须出现在文件名尾部，否则可能被识别成两套。
+分辨率 token（`1k/2k/4k/…`、`512…8192`、`1024px`）可以出现在文件名任意位置——`brick_2k_basecolor`
+与 `brick_4k_basecolor` 会归到**同一套**（`brick`），不再按分辨率裂成两套。
+
+同一角色存在多个分辨率时，取**最高分辨率**那张作为主贴图，其余保留为备选，并在告警里列出来：
+
+```
+warn: resolution-variant: BaseColor uses brick_4k_basecolor.png (4096px); alternates: brick_2k_basecolor.png (2048px) brick_1k_basecolor.png (1024px)
+```
+
+不同角色用不同分辨率（`normal` 只有 2k、`roughness` 只有 1k）同样正常，每个贴图按自身尺寸采样。
+选择顺序是 `分辨率 → 专用图优先于打包图 → 置信度 → 路径`，因此结果与扫描顺序无关。
 
 ---
 

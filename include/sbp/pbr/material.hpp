@@ -56,6 +56,7 @@ struct MapBinding {
     std::string matched_rule;    // rule id that won, empty for manual override
     std::string evidence;        // normalized token / regex hit, for audit
     std::uint32_t channel_mask = 0xF;  // packed maps: 1=R 2=G 4=B 8=A
+    int resolution = 0;          // pixels decoded from `_1k` / `_2048`; 0 when unnamed
 };
 
 /// Fast content fingerprint used to decide whether a sidecar is still valid.
