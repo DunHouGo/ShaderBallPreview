@@ -1,0 +1,41 @@
+{
+  "preset_version": 1,
+  "preset": {
+    "name": "PolyHaven preview",
+    "description": "Matches polyhaven.com texture previews: flat dark-grey backdrop, huge soft top light, no floor, AgX tone — roughness reads true without HDR hotspots",
+    "author": "ShaderBallPreview",
+    "created": "2026-12-08T00:00:00Z"
+  },
+  "settings": {
+    "settings_version": 1,
+    "width": 768,
+    "height": 768,
+    "spp": 16,
+    "tonemap": "agx",
+    "exposure": 1.4,
+    "tiling": 5.5,
+    "normal_strength": 0.85,
+    "height_strength": 0.15,
+    "background": "solid",
+    "bg_color": [0.169, 0.169, 0.169],
+    "camera": {
+      "yaw_deg": 0.0,
+      "pitch_deg": 8.0,
+      "distance_scale": 0.72,
+      "fov_y_deg": 32.0
+    },
+    "lighting": {
+      "key_azimuth_deg": -15.0,
+      "key_elevation_deg": 45.0,
+      "key_intensity": 1.8,
+      "key_size_deg": 30.0,
+      "key_color": [1.0, 1.0, 1.0],
+      "fill_intensity": 1.4,
+      "fill_color": [0.68, 0.77, 0.84],
+      "rim_intensity": 0.4,
+      "ambient": 0.08,
+      "env_intensity": 0.0,
+      "ground_plane": false
+    }
+  }
+}
