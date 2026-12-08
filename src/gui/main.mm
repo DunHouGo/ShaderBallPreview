@@ -806,16 +806,70 @@ void draw_material_section(AppState& state) {
     }
 }
 
+// Slider + exact-value input box. The slider handles quick sweeps; the box
+// takes a typed number (the Cmd-click-on-slider trick, now always visible).
+// Both edit the same variable; typed values clamp to the slider range so
+// downstream guarantees (shader params, preset round-trips) keep holding.
+bool slider_with_input(const char* label, float* v, float min_v, float max_v, const char* fmt) {
+    ImGui::PushID(v);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float input_width = ImGui::GetFontSize() * 5.0f;
+    const float slider_width =
+        std::max(60.0f, ImGui::GetContentRegionAvail().x - input_width -
+                            ImGui::CalcTextSize(label).x - style.ItemInnerSpacing.x * 2.0f);
+    ImGui::SetNextItemWidth(slider_width);
+    bool changed = ImGui::SliderFloat("##slider", v, min_v, max_v, fmt,
+                                      ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SameLine(0, style.ItemInnerSpacing.x);
+    ImGui::SetNextItemWidth(input_width);
+    if (ImGui::InputFloat("##input", v, 0.0f, 0.0f, fmt)) {
+        *v = std::clamp(*v, min_v, max_v);
+        changed = true;
+    }
+    // SameLine leaves the cursor at the line's top (window-local); centre the
+    // label within the frame height so it lines up with the slider and box.
+    ImGui::SameLine(0, style.ItemInnerSpacing.x);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
+                         (ImGui::GetFrameHeight() - ImGui::GetTextLineHeight()) * 0.5f);
+    ImGui::TextUnformatted(label);
+    ImGui::PopID();
+    return changed;
+}
+
+bool slider_with_input(const char* label, int* v, int min_v, int max_v) {
+    ImGui::PushID(v);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float input_width = ImGui::GetFontSize() * 3.4f;
+    const float slider_width =
+        std::max(60.0f, ImGui::GetContentRegionAvail().x - input_width -
+                            ImGui::CalcTextSize(label).x - style.ItemInnerSpacing.x * 2.0f);
+    ImGui::SetNextItemWidth(slider_width);
+    bool changed = ImGui::SliderInt("##slider", v, min_v, max_v, "%d",
+                                    ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SameLine(0, style.ItemInnerSpacing.x);
+    ImGui::SetNextItemWidth(input_width);
+    if (ImGui::InputInt("##input", v, 0, 0)) {
+        *v = std::clamp(*v, min_v, max_v);
+        changed = true;
+    }
+    ImGui::SameLine(0, style.ItemInnerSpacing.x);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
+                         (ImGui::GetFrameHeight() - ImGui::GetTextLineHeight()) * 0.5f);
+    ImGui::TextUnformatted(label);
+    ImGui::PopID();
+    return changed;
+}
+
 void draw_lighting_section(AppState& state) {
     sbp::LightingSettings& light = state.settings.lighting;
     if (!section_header(L("灯光", "Lighting"), true)) return;
 
-    ImGui::SliderFloat(L("主光方位", "Key azimuth"), &light.key_azimuth_deg, -180.0f, 180.0f,
-                       "%.1f°");
-    ImGui::SliderFloat(L("主光仰角", "Key elevation"), &light.key_elevation_deg, -90.0f, 90.0f,
-                       "%.1f°");
-    ImGui::SliderFloat(L("主光强度", "Key intensity"), &light.key_intensity, 0.0f, 6.0f, "%.2f");
-    ImGui::SliderFloat(L("主光尺寸", "Key size"), &light.key_size_deg, 0.2f, 20.0f, "%.2f°");
+    slider_with_input(L("主光方位", "Key azimuth"), &light.key_azimuth_deg, -180.0f, 180.0f,
+                      "%.1f°");
+    slider_with_input(L("主光仰角", "Key elevation"), &light.key_elevation_deg, -90.0f, 90.0f,
+                      "%.1f°");
+    slider_with_input(L("主光强度", "Key intensity"), &light.key_intensity, 0.0f, 6.0f, "%.2f");
+    slider_with_input(L("主光尺寸", "Key size"), &light.key_size_deg, 0.2f, 20.0f, "%.2f°");
 
     // Colours are edited in display sRGB (what a hex picker shows) and stored linear.
     float key_srgb[3] = {linear_to_srgb(light.key_color[0]), linear_to_srgb(light.key_color[1]),
@@ -825,7 +879,7 @@ void draw_lighting_section(AppState& state) {
         for (int i = 0; i < 3; ++i) light.key_color[i] = srgb_to_linear(key_srgb[i]);
     }
 
-    ImGui::SliderFloat(L("补光强度", "Fill intensity"), &light.fill_intensity, 0.0f, 4.0f, "%.2f");
+    slider_with_input(L("补光强度", "Fill intensity"), &light.fill_intensity, 0.0f, 4.0f, "%.2f");
     float fill_srgb[3] = {linear_to_srgb(light.fill_color[0]), linear_to_srgb(light.fill_color[1]),
                           linear_to_srgb(light.fill_color[2])};
     if (ImGui::ColorEdit3(L("补光颜色", "Fill color"), fill_srgb,
@@ -833,8 +887,8 @@ void draw_lighting_section(AppState& state) {
         for (int i = 0; i < 3; ++i) light.fill_color[i] = srgb_to_linear(fill_srgb[i]);
     }
 
-    ImGui::SliderFloat(L("轮廓光", "Rim"), &light.rim_intensity, 0.0f, 4.0f, "%.2f");
-    ImGui::SliderFloat(L("平坦环境", "Ambient"), &light.ambient, 0.0f, 2.0f, "%.3f");
+    slider_with_input(L("轮廓光", "Rim"), &light.rim_intensity, 0.0f, 4.0f, "%.2f");
+    slider_with_input(L("平坦环境", "Ambient"), &light.ambient, 0.0f, 2.0f, "%.3f");
     ImGui::Checkbox(L("影棚地面", "Studio floor"), &light.ground_plane);
 }
 
@@ -883,9 +937,9 @@ void draw_environment_section(AppState& state) {
                          exception.reason != nil ? exception.reason.UTF8String : "unknown");
         }
     }
-    ImGui::SliderFloat(L("环境强度", "Env intensity"), &light.env_intensity, 0.0f, 4.0f, "%.2f");
-    ImGui::SliderFloat(L("环境旋转", "Env rotation"), &light.env_rotation_deg, -180.0f, 180.0f,
-                       "%.1f°");
+    slider_with_input(L("环境强度", "Env intensity"), &light.env_intensity, 0.0f, 4.0f, "%.2f");
+    slider_with_input(L("环境旋转", "Env rotation"), &light.env_rotation_deg, -180.0f, 180.0f,
+                      "%.1f°");
 }
 
 void draw_background_section(AppState& state) {
@@ -900,7 +954,7 @@ void draw_background_section(AppState& state) {
         ImGui::ColorEdit3(L("背景色", "Backdrop"), state.settings.bg_color,
                           ImGuiColorEditFlags_DisplayHex);
     }
-    ImGui::SliderFloat(L("曝光", "Exposure"), &state.settings.exposure, -3.0f, 3.0f, "%.2f");
+    slider_with_input(L("曝光", "Exposure"), &state.settings.exposure, -3.0f, 3.0f, "%.2f");
 
     int tonemap = static_cast<int>(state.settings.tonemap);
     const char* tonemaps[] = {"ACES", "AgX", "Reinhard", "Linear"};
@@ -908,23 +962,23 @@ void draw_background_section(AppState& state) {
         state.settings.tonemap = static_cast<sbp::Tonemap>(tonemap);
     }
 
-    ImGui::SliderFloat(L("相机方位", "Camera yaw"), &state.settings.camera.yaw_deg, -180.0f,
-                       180.0f, "%.1f°");
-    ImGui::SliderFloat(L("相机俯仰", "Camera pitch"), &state.settings.camera.pitch_deg, -60.0f,
-                       60.0f, "%.1f°");
-    ImGui::SliderFloat(L("相机距离", "Distance"), &state.settings.camera.distance_scale, 0.5f,
-                       2.0f, "%.2f");
-    ImGui::SliderFloat(L("视野", "Field of view"), &state.settings.camera.fov_y_deg, 10.0f, 80.0f,
-                       "%.1f°");
+    slider_with_input(L("相机方位", "Camera yaw"), &state.settings.camera.yaw_deg, -180.0f,
+                      180.0f, "%.1f°");
+    slider_with_input(L("相机俯仰", "Camera pitch"), &state.settings.camera.pitch_deg, -60.0f,
+                      60.0f, "%.1f°");
+    slider_with_input(L("相机距离", "Distance"), &state.settings.camera.distance_scale, 0.5f,
+                      2.0f, "%.2f");
+    slider_with_input(L("视野", "Field of view"), &state.settings.camera.fov_y_deg, 10.0f, 80.0f,
+                      "%.1f°");
 }
 
 void draw_material_response_section(AppState& state) {
     if (!section_header(L("材质响应", "Material response"))) return;
-    ImGui::SliderFloat(L("平铺", "Tiling"), &state.settings.tiling, 0.25f, 8.0f, "%.2f");
-    ImGui::SliderFloat(L("法线强度", "Normal strength"), &state.settings.normal_strength, 0.0f,
-                       3.0f, "%.2f");
-    ImGui::SliderFloat(L("置换强度", "Height strength"), &state.settings.height_strength, 0.0f,
-                       2.0f, "%.2f");
+    slider_with_input(L("平铺", "Tiling"), &state.settings.tiling, 0.25f, 8.0f, "%.2f");
+    slider_with_input(L("法线强度", "Normal strength"), &state.settings.normal_strength, 0.0f,
+                      3.0f, "%.2f");
+    slider_with_input(L("置换强度", "Height strength"), &state.settings.height_strength, 0.0f,
+                      2.0f, "%.2f");
 }
 
 void draw_output_section(AppState& state) {
@@ -949,7 +1003,7 @@ void draw_output_section(AppState& state) {
     ImGui::SameLine();
     ImGui::TextUnformatted(L("尺寸", "Size"));
     int spp = static_cast<int>(state.settings.spp);
-    if (ImGui::SliderInt(L("采样", "SPP"), &spp, 1, 64)) {
+    if (slider_with_input(L("采样", "SPP"), &spp, 1, 64)) {
         state.settings.spp = static_cast<std::uint32_t>(std::clamp(spp, 1, 64));
     }
     ImGui::TextDisabled("%s", L("采样按网格量化：1/4/9/16…64",
