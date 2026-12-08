@@ -493,9 +493,14 @@ kernel void pbr_preview(constant SbpPbrParams& p [[buffer(0)]],
                     sat((c.y * (a * c.y + b)) / (c.y * (cc * c.y + d) + e)),
                     sat((c.z * (a * c.z + b)) / (c.z * (cc * c.z + d) + e)));
     } else if (p.tonemap == 1) {
-        c = make_v3(sat((c.x * (c.x * 0.36f + 0.09f)) / (c.x * (c.x * 0.30f + 0.35f) + 0.12f)),
-                    sat((c.y * (c.y * 0.36f + 0.09f)) / (c.y * (c.y * 0.30f + 0.35f) + 0.12f)),
-                    sat((c.z * (c.z * 0.36f + 0.09f)) / (c.z * (c.z * 0.30f + 0.35f) + 0.12f)));
+        // AgX fit: clamp the input first so highlights roll off to a near-white
+        // shoulder (0.968) instead of hard-clipping to 1.0 — must match the CPU
+        // backend exactly or GPU/CPU parity drops on bright regions.
+        auto agx = [](float x) {
+            const float v = clamp(x, 0.0f, 4.0f);
+            return clamp((v * (v * 0.36f + 0.09f)) / (v * (v * 0.30f + 0.35f) + 0.12f), 0.0f, 1.0f);
+        };
+        c = make_v3(agx(c.x), agx(c.y), agx(c.z));
     } else if (p.tonemap == 2) {
         c = make_v3(c.x / (1.0f + c.x), c.y / (1.0f + c.y), c.z / (1.0f + c.z));
     } else {

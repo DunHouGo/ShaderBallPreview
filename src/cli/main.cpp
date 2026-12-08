@@ -66,31 +66,31 @@ void print_usage() {
         "  --quiet             Suppress per-set chatter\n"
         "\n"
         "LIGHTING (studio rig)\n"
-        "  --key-azimuth <deg>   Key light azimuth, 0 = +X, 90 = +Z (default 40)\n"
-        "  --key-elevation <deg> Key light elevation, -90..90     (default 35)\n"
-        "  --key-intensity <f>   Key light intensity, 0..10       (default 1.5)\n"
-        "  --key-color <hex>     Key light tint (linearised)      (default FFF5E6)\n"
-        "  --key-size <deg>      Key source angular radius        (default 3)\n"
-        "  --fill-intensity <f>  Fill intensity                   (default 0.3)\n"
-        "  --fill-color <hex>    Fill tint                        (default B8CFF2)\n"
-        "  --rim-intensity <f>   Rim softbox multiplier           (default 1.0)\n"
-        "  --ambient <f>         Flat ambient on the diffuse term (default 0)\n"
+        "  --key-azimuth <deg>   Key light azimuth, 0 = +X, 90 = +Z (default -15)\n"
+        "  --key-elevation <deg> Key light elevation, -90..90     (default 45)\n"
+        "  --key-intensity <f>   Key light intensity, 0..10       (default 1.8)\n"
+        "  --key-color <hex>     Key light tint (linearised)      (default FFFFFF)\n"
+        "  --key-size <deg>      Key source angular radius        (default 30)\n"
+        "  --fill-intensity <f>  Fill intensity                   (default 1.4)\n"
+        "  --fill-color <hex>    Fill tint                        (default D7E3EC)\n"
+        "  --rim-intensity <f>   Rim softbox multiplier           (default 0.4)\n"
+        "  --ambient <f>         Flat ambient on the diffuse term (default 0.35)\n"
         "  --envmap <path>       Equirect HDR/EXR/PNG environment (default analytic)\n"
-        "  --env-intensity <f>   Image-based light multiplier     (default 1.0)\n"
+        "  --env-intensity <f>   Image-based light multiplier     (default 0)\n"
         "  --env-rotation <deg>  Rotate the environment/lobes     (default 0)\n"
-        "  --tiling <f>          UV repeats across the ball       (default 2)\n"
-        "  --exposure <stops>    Exposure in stops                (default 0)\n"
-        "  --tonemap <name>      aces|agx|reinhard|linear         (default aces)\n"
+        "  --tiling <f>          UV repeats across the ball       (default 3)\n"
+        "  --exposure <stops>    Exposure in stops                (default 1.4)\n"
+        "  --tonemap <name>      aces|agx|reinhard|linear         (default agx)\n"
         "  --bg <mode>           solid|transparent|gradient       (default solid)\n"
-        "  --bg-color <hex>      Backdrop colour for solid mode   (default 17191D)\n"
+        "  --bg-color <hex>      Backdrop colour for solid mode   (default 181818)\n"
         "  --floor / --no-floor  Force the ground plane on / off  (transparent: off)\n"
         "  --normal-strength <f> Normal map strength              (default 1.0)\n"
-        "  --height-strength <f> Displacement bump strength       (default 0.35)\n"
+        "  --height-strength <f> Displacement bump strength       (default 0.15)\n"
         "\n"
         "CAMERA\n"
         "  --camera-yaw <deg>    Orbit azimuth                      (default 0)\n"
         "  --camera-pitch <deg>  Orbit elevation                    (default 8)\n"
-        "  --distance <f>        Distance scale                     (default 1.0)\n"
+        "  --distance <f>        Distance scale                     (default 0.85)\n"
         "  --fov <deg>           Vertical field of view             (default 32)\n"
         "\n"
         "DETECTION / BACKEND\n"
@@ -364,7 +364,12 @@ sbp::RenderSettings render_settings(const Args& args) {
     if (given("--fill-intensity")) settings.lighting.fill_intensity = args.fill_intensity;
     if (given("--env-intensity")) settings.lighting.env_intensity = args.env_intensity;
     if (given("--env-rotation")) settings.lighting.env_rotation_deg = args.env_rotation;
-    if (given("--envmap")) settings.lighting.envmap_path = args.envmap;
+    if (given("--envmap")) {
+        settings.lighting.envmap_path = args.envmap;
+        // Picking a map is an explicit request to see it; the new default
+        // env_intensity (0, polyhaven-preview look) would hide it otherwise.
+        if (!given("--env-intensity")) settings.lighting.env_intensity = 1.0f;
+    }
     if (given("--rim-intensity")) settings.lighting.rim_intensity = args.rim_intensity;
     if (given("--key-size")) settings.lighting.key_size_deg = args.key_size;
     if (given("--ambient")) settings.lighting.ambient = args.ambient;
