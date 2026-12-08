@@ -38,6 +38,7 @@
 #include "imgui_impl_osx.h"
 
 #include "sbp/api.hpp"
+#include "sbp/render/preset.hpp"
 #include "sbp/render/settings_io.hpp"
 
 namespace fs = std::filesystem;
@@ -59,8 +60,13 @@ int g_drag_test_frames = 0;
 std::string g_initial_library;
 std::string g_initial_backend;
 std::string g_initial_settings;
+std::string g_initial_preset;
 
 const char* L(const char* chinese, const char* english) { return g_cjk ? chinese : english; }
+
+// Defined further down; the preset helpers need the executable location before
+// the AppKit shell is compiled.
+std::string executable_directory();
 
 float srgb_to_linear(float c) {
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
@@ -80,42 +86,6 @@ NSString* to_ns(const std::string& text) {
     return [NSString stringWithUTF8String:text.c_str()];
 }
 
-bool same_settings(const sbp::RenderSettings& a, const sbp::RenderSettings& b) {
-    if (a.width != b.width || a.height != b.height || a.spp != b.spp ||
-        a.tonemap != b.tonemap || a.background != b.background ||
-        a.wireframe_overlay != b.wireframe_overlay) {
-        return false;
-    }
-    if (a.exposure != b.exposure || a.tiling != b.tiling ||
-        a.normal_strength != b.normal_strength || a.height_strength != b.height_strength) {
-        return false;
-    }
-    for (int i = 0; i < 3; ++i) {
-        if (a.bg_color[i] != b.bg_color[i]) return false;
-    }
-    const sbp::CameraSettings& ca = a.camera;
-    const sbp::CameraSettings& cb = b.camera;
-    if (ca.yaw_deg != cb.yaw_deg || ca.pitch_deg != cb.pitch_deg ||
-        ca.distance_scale != cb.distance_scale || ca.fov_y_deg != cb.fov_y_deg) {
-        return false;
-    }
-    const sbp::LightingSettings& la = a.lighting;
-    const sbp::LightingSettings& lb = b.lighting;
-    if (la.envmap_path != lb.envmap_path || la.env_intensity != lb.env_intensity ||
-        la.env_rotation_deg != lb.env_rotation_deg || la.key_intensity != lb.key_intensity ||
-        la.key_azimuth_deg != lb.key_azimuth_deg ||
-        la.key_elevation_deg != lb.key_elevation_deg || la.key_size_deg != lb.key_size_deg ||
-        la.fill_intensity != lb.fill_intensity || la.rim_intensity != lb.rim_intensity ||
-        la.ambient != lb.ambient || la.ground_plane != lb.ground_plane) {
-        return false;
-    }
-    for (int i = 0; i < 3; ++i) {
-        if (la.key_color[i] != lb.key_color[i]) return false;
-        if (la.fill_color[i] != lb.fill_color[i]) return false;
-    }
-    return true;
-}
-
 /// Cache key for prepare(): the decoded texture set plus the environment map.
 std::string material_key(const sbp::MaterialSet& material, const std::string& envmap) {
     std::string key = material.id + "|" + material.name + "|" + material.source_dir + "|";
@@ -129,12 +99,6 @@ std::string material_key(const sbp::MaterialSet& material, const std::string& en
     }
     key += "|env=" + envmap;
     return key;
-}
-
-std::string presets_dir() {
-    const char* home = std::getenv("HOME");
-    const fs::path base = home != nullptr ? fs::path(home) : fs::temp_directory_path();
-    return (base / "Library" / "Application Support" / "ShaderBallPreview" / "presets").string();
 }
 
 // ---------------------------------------------------------------- render worker
@@ -348,11 +312,19 @@ struct AppState {
     Clock::time_point last_submit = Clock::now();
     std::uint64_t latest_id = 0;
 
-    std::string presets_directory;
-    std::vector<std::string> preset_names;
+    std::string presets_directory;              // user scope, where Save writes
+    std::vector<sbp::PresetInfo> preset_entries; // bundled + user + material folder
     int preset_index = -1;
-    char preset_buffer[64] = "studio";
+    char preset_name[96] = "studio";
+    char preset_description[192] = {};
     std::string preset_status;
+    std::string preset_loaded_path;              // preset the sliders came from
+    sbp::RenderSettings preset_snapshot;         // ...and its values, for dirty state
+    std::string preset_pending_name;             // overwrite confirmation target
+    bool preset_confirm_overwrite = false;
+    bool preset_confirm_delete = false;
+    bool preset_refresh_pending = false;         // rescan after the frame (no dangling pointers)
+    bool preset_auto_folder = true;              // apply <folder>/preset.json on scan
 
     bool show_help = false;
 };
@@ -431,21 +403,141 @@ void load_fonts() {
     g_cjk = false;
 }
 
-void refresh_presets(AppState& state) {
-    state.preset_names.clear();
-    std::error_code ec;
-    if (!fs::is_directory(state.presets_directory, ec)) {
-        fs::create_directories(state.presets_directory, ec);
+const char* scope_label(sbp::PresetScope scope) {
+    switch (scope) {
+        case sbp::PresetScope::Bundled: return L("内置", "bundled");
+        case sbp::PresetScope::MaterialFolder: return L("材质目录", "folder");
+        case sbp::PresetScope::User: break;
     }
-    if (fs::is_directory(state.presets_directory, ec)) {
-        for (const auto& entry : fs::directory_iterator(state.presets_directory, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            if (entry.path().extension() != ".json") continue;
-            state.preset_names.push_back(entry.path().stem().string());
+    return L("用户", "user");
+}
+
+bool same_file(const std::string& a, const std::string& b) {
+    if (a.empty() || b.empty()) return false;
+    std::error_code ec;
+    return fs::weakly_canonical(a, ec) == fs::weakly_canonical(b, ec) && !ec;
+}
+
+/// Rebuilds the preset list from every scope. Selection and the loaded preset are
+/// preserved across refreshes by path, then by name.
+void refresh_presets(AppState& state) {
+    const std::string keep_path = state.preset_loaded_path;
+    std::string keep_name;
+    if (state.preset_index >= 0 &&
+        state.preset_index < static_cast<int>(state.preset_entries.size())) {
+        keep_name = state.preset_entries[static_cast<std::size_t>(state.preset_index)].name;
+    }
+    std::vector<std::string> material_dirs;
+    if (state.has_material && !state.material.source_dir.empty()) {
+        material_dirs.push_back(state.material.source_dir);
+    }
+    if (state.path_buffer[0] != '\0') material_dirs.emplace_back(state.path_buffer);
+    state.preset_entries =
+        sbp::list_presets(sbp::preset_roots(executable_directory(), material_dirs));
+
+    state.preset_index = -1;
+    for (int i = 0; i < static_cast<int>(state.preset_entries.size()); ++i) {
+        if (same_file(state.preset_entries[static_cast<std::size_t>(i)].path, keep_path)) {
+            state.preset_index = i;
+            break;
         }
     }
-    std::sort(state.preset_names.begin(), state.preset_names.end());
-    if (state.preset_names.empty()) state.preset_index = -1;
+    if (state.preset_index < 0 && !keep_name.empty()) {
+        for (int i = 0; i < static_cast<int>(state.preset_entries.size()); ++i) {
+            if (state.preset_entries[static_cast<std::size_t>(i)].name == keep_name) {
+                state.preset_index = i;
+                break;
+            }
+        }
+    }
+    if (g_trace) {
+        std::fprintf(stderr, "[trace] presets=%zu index=%d loaded=%s\n",
+                     state.preset_entries.size(), state.preset_index, keep_path.c_str());
+        for (const auto& info : state.preset_entries) {
+            std::fprintf(stderr, "[trace]   %-20s %-8s %s\n", info.name.c_str(),
+                         sbp::to_string(info.scope), info.path.c_str());
+        }
+    }
+}
+
+/// Recognises a look that travels with the textures: `<dir>/preset.json` wins,
+/// otherwise the first `*.preset.json` in the folder.
+std::string folder_preset_file(const std::string& directory) {
+    std::error_code ec;
+    if (directory.empty() || !fs::is_directory(directory, ec)) return {};
+    const fs::path canonical = fs::path(directory) / "preset.json";
+    if (fs::is_regular_file(canonical, ec)) return canonical.string();
+
+    static const std::string kSuffix = ".preset.json";
+    std::vector<std::string> found;
+    for (const auto& entry : fs::directory_iterator(directory, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec)) continue;
+        const std::string filename = entry.path().filename().string();
+        if (filename.size() > kSuffix.size() &&
+            filename.compare(filename.size() - kSuffix.size(), kSuffix.size(), kSuffix) == 0) {
+            found.push_back(entry.path().string());
+        }
+    }
+    if (found.empty()) return {};
+    std::sort(found.begin(), found.end());
+    return found.front();
+}
+
+/// Presets authored on another machine carry that machine's absolute environment
+/// path. Try the preset's own folder and the texture folder for the same file
+/// name, and fall back to the analytic rig rather than a path that cannot open.
+std::string resolve_environment_path(AppState& state, const std::string& preset_path) {
+    std::string& env = state.settings.lighting.envmap_path;
+    if (env.empty()) return {};
+    std::error_code ec;
+    if (fs::is_regular_file(env, ec)) return {};
+
+    const std::string filename = fs::path(env).filename().string();
+    std::vector<fs::path> candidates;
+    candidates.push_back(fs::path(preset_path).parent_path() / filename);
+    if (state.has_material) {
+        candidates.push_back(fs::path(state.material.source_dir) / filename);
+        candidates.push_back(fs::path(state.material.source_dir) / "textures" / filename);
+    }
+    for (const auto& candidate : candidates) {
+        if (candidate.empty()) continue;
+        if (fs::is_regular_file(candidate, ec)) {
+            env = candidate.string();
+            return L("环境贴图按预设同目录解析", "environment resolved next to the preset");
+        }
+    }
+    env.clear();
+    return std::string(L("环境贴图缺失（", "environment missing (")) + filename +
+           L("），已改用解析式影棚", "), using the analytic rig");
+}
+
+void apply_preset_document(AppState& state, const sbp::PresetDocument& document,
+                           const std::string& path) {
+    state.settings = document.settings;
+    std::snprintf(state.preset_name, sizeof(state.preset_name), "%s", document.name.c_str());
+    std::snprintf(state.preset_description, sizeof(state.preset_description), "%s",
+                  document.description.c_str());
+    const std::string note = resolve_environment_path(state, path);
+    state.preset_snapshot = state.settings;
+    state.preset_loaded_path = path;
+    state.preset_refresh_pending = true;   // re-select the entry that was applied
+    state.preset_confirm_overwrite = false;
+    state.preset_confirm_delete = false;
+    state.dirty = true;
+    state.force_render = true;
+    state.last_change = Clock::now() - std::chrono::seconds(1);
+    state.preset_status = std::string(L("已应用: ", "Applied: ")) + document.name;
+    if (!note.empty()) state.preset_status += "  ·  " + note;
+}
+
+void apply_preset_file(AppState& state, const std::string& path) {
+    auto loaded = sbp::load_preset_file(path);
+    if (!loaded.ok()) {
+        state.preset_status = loaded.error().message;
+        return;
+    }
+    apply_preset_document(state, loaded.value(), path);
 }
 
 void select_set(AppState& state, int index) {
@@ -472,6 +564,7 @@ void select_set(AppState& state, int index) {
     state.dirty = true;
     state.force_render = true;
     state.last_change = Clock::now() - std::chrono::seconds(1);
+    refresh_presets(state);
 }
 
 void scan_library(AppState& state) {
@@ -508,6 +601,16 @@ void scan_library(AppState& state) {
         }
     }
     select_set(state, chosen);
+    // A look shipped with the textures wins over the session defaults, so the
+    // same folder opens the same way on every machine.
+    if (state.preset_auto_folder) {
+        const std::string candidate = folder_preset_file(path);
+        if (!candidate.empty()) {
+            apply_preset_file(state, candidate);
+            state.preset_status = std::string(L("已识别同目录预设: ", "Folder preset applied: ")) +
+                                  fs::path(candidate).filename().string();
+        }
+    }
     char buffer[160];
     std::snprintf(buffer, sizeof(buffer), "%zu %s, %.2f ms", state.sets.size(),
                   L("套", "set(s)"), report.value().stats.elapsed_ms);
@@ -785,79 +888,215 @@ void draw_output_section(AppState& state) {
     if (!state.export_message.empty()) ImGui::TextDisabled("%s", state.export_message.c_str());
 }
 
+void import_preset_dialog(AppState& state) {
+    NSOpenPanel* panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = YES;
+    panel.canChooseDirectories = NO;
+    panel.allowsMultipleSelection = NO;
+    panel.message = to_ns(L("选择预设 JSON 文件", "Choose a preset JSON file"));
+    if ([panel runModal] != NSModalResponseOK || panel.URL == nil) return;
+
+    const std::string source = to_std(panel.URL.path);
+    auto imported = sbp::import_preset_file(source, state.presets_directory);
+    if (imported.ok()) {
+        state.preset_loaded_path = imported.value();
+        state.preset_refresh_pending = true;
+        state.preset_status = std::string(L("已导入: ", "Imported: ")) + imported.value();
+    } else {
+        state.preset_status = imported.error().message + ": " + imported.error().context;
+    }
+}
+
+void export_preset_dialog(AppState& state) {
+    const std::string stem = sbp::sanitise_preset_name(state.preset_name);
+    std::string path = pick_save_path(stem + ".json");
+    if (path.empty()) return;
+    if (fs::path(path).extension().empty()) path += ".json";
+
+    sbp::PresetDocument document;
+    document.name = stem;
+    document.description = state.preset_description;
+    document.settings = state.settings;
+    auto saved = sbp::save_preset_file(document, path);
+    state.preset_status = saved.ok() ? std::string(L("已导出: ", "Exported: ")) + path
+                                     : saved.error().message;
+}
+
+void reveal_presets_folder(AppState& state) {
+    std::error_code ec;
+    fs::create_directories(state.presets_directory, ec);
+    NSURL* url = [NSURL fileURLWithPath:to_ns(state.presets_directory)];
+    if (url != nil) [[NSWorkspace sharedWorkspace] openURL:url];
+}
+
 void draw_preset_section(AppState& state) {
-    if (!ImGui::CollapsingHeader(L("预设", "Presets"))) return;
-    const char* current = state.preset_index >= 0 &&
-                                  state.preset_index < static_cast<int>(state.preset_names.size())
-                              ? state.preset_names[static_cast<std::size_t>(state.preset_index)]
-                                    .c_str()
-                              : L("（未选择）", "(none)");
+    // Rebuild the list first (after a save / import / delete last frame) so the
+    // combo and the buttons read a stable vector for the whole frame.
+    if (state.preset_refresh_pending) {
+        state.preset_refresh_pending = false;
+        refresh_presets(state);
+    }
+    if (!ImGui::CollapsingHeader(L("预设（外观）", "Presets"), ImGuiTreeNodeFlags_DefaultOpen)) {
+        return;
+    }
+
+    const sbp::PresetInfo* selected =
+        state.preset_index >= 0 &&
+                state.preset_index < static_cast<int>(state.preset_entries.size())
+            ? &state.preset_entries[static_cast<std::size_t>(state.preset_index)]
+            : nullptr;
+
+    // ---- selector: name + scope, so a shared preset is never confused with a
+    // local one of the same name
+    char current[160];
+    if (selected != nullptr) {
+        std::snprintf(current, sizeof(current), "%s  ·  %s", selected->name.c_str(),
+                      scope_label(selected->scope));
+    } else {
+        std::snprintf(current, sizeof(current), "%s", L("（未选择）", "(none)"));
+    }
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo(L("##preset", ""), current)) {
-        for (int i = 0; i < static_cast<int>(state.preset_names.size()); ++i) {
-            if (ImGui::Selectable(state.preset_names[static_cast<std::size_t>(i)].c_str(),
-                                  i == state.preset_index)) {
+        for (int i = 0; i < static_cast<int>(state.preset_entries.size()); ++i) {
+            const sbp::PresetInfo& info = state.preset_entries[static_cast<std::size_t>(i)];
+            std::string label = info.name + "  ·  " + scope_label(info.scope);
+            if (!info.error.empty()) label += L("  (无法读取)", "  (unreadable)");
+            if (ImGui::Selectable(label.c_str(), i == state.preset_index)) {
                 state.preset_index = i;
-                std::snprintf(state.preset_buffer, sizeof(state.preset_buffer), "%s",
-                              state.preset_names[static_cast<std::size_t>(i)].c_str());
+                state.preset_confirm_delete = false;
+                state.preset_confirm_overwrite = false;
+                std::snprintf(state.preset_name, sizeof(state.preset_name), "%s",
+                              info.name.c_str());
+                std::snprintf(state.preset_description, sizeof(state.preset_description), "%s",
+                              info.description.c_str());
             }
+            if (!info.path.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", info.path.c_str());
+        }
+        if (state.preset_entries.empty()) {
+            ImGui::TextDisabled("%s", L("没有找到预设文件", "No preset files found"));
         }
         ImGui::EndCombo();
     }
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputText(L("##presetname", ""), state.preset_buffer, sizeof(state.preset_buffer));
-
-    if (ImGui::Button(L("保存", "Save"))) {
-        const std::string name = state.preset_buffer;
-        if (name.empty()) {
-            state.preset_status = L("预设名不能为空", "Preset name is empty");
+    if (selected != nullptr) {
+        if (!selected->error.empty()) {
+            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "%s", selected->error.c_str());
         } else {
-            const fs::path path = fs::path(state.presets_directory) / (name + ".json");
-            auto saved = sbp::save_settings_file(state.settings, path.string());
-            state.preset_status =
-                saved.ok() ? std::string(L("已保存: ", "Saved: ")) + path.string()
-                           : saved.error().message;
-            refresh_presets(state);
-            for (std::size_t i = 0; i < state.preset_names.size(); ++i) {
-                if (state.preset_names[i] == name) state.preset_index = static_cast<int>(i);
+            // The description is edited below, so only provenance is echoed here.
+            std::string meta;
+            if (!selected->author.empty()) meta = std::string(L("作者 ", "by ")) + selected->author;
+            if (!selected->created.empty()) {
+                if (!meta.empty()) meta += " · ";
+                meta += selected->created.substr(0, std::min<std::size_t>(10, selected->created.size()));
+            }
+            if (selected->legacy) {
+                if (!meta.empty()) meta += " · ";
+                meta += L("旧格式文件", "legacy file");
+            }
+            if (!meta.empty()) ImGui::TextDisabled("%s", meta.c_str());
+        }
+    }
+
+    const bool modified = !state.preset_loaded_path.empty() &&
+                          !sbp::settings_equal(state.settings, state.preset_snapshot);
+    if (modified) {
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1.0f), "%s",
+                           L("参数已改动，尚未保存到预设", "Modified — not saved to the preset"));
+    }
+
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint(L("##presetname", ""), L("预设名称", "Preset name"), state.preset_name,
+                             sizeof(state.preset_name));
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint(L("##presetdesc", ""), L("一句描述（可选）", "One-line note (optional)"),
+                             state.preset_description, sizeof(state.preset_description));
+
+    const std::string stem = sbp::sanitise_preset_name(state.preset_name);
+    const fs::path save_path = fs::path(state.presets_directory) / (stem + ".json");
+    std::error_code ec;
+    const bool save_exists = fs::is_regular_file(save_path, ec);
+    const bool confirm_overwrite =
+        state.preset_confirm_overwrite && state.preset_pending_name == stem;
+
+    if (ImGui::Button(confirm_overwrite ? L("确认覆盖", "Confirm overwrite") : L("保存", "Save"))) {
+        if (save_exists && !confirm_overwrite) {
+            state.preset_confirm_overwrite = true;
+            state.preset_pending_name = stem;
+            state.preset_status = std::string(L("已存在同名预设，再点一次覆盖: ", "Exists, click again to overwrite: ")) +
+                                  stem;
+        } else {
+            sbp::PresetDocument document;
+            document.name = stem;
+            document.description = state.preset_description;
+            document.settings = state.settings;
+            auto saved = sbp::save_preset_file(document, save_path.string());
+            state.preset_confirm_overwrite = false;
+            state.preset_pending_name.clear();
+            if (saved.ok()) {
+                state.preset_loaded_path = save_path.string();
+                state.preset_snapshot = state.settings;
+                state.preset_refresh_pending = true;
+                state.preset_status =
+                    std::string(L("已保存: ", "Saved: ")) + save_path.string();
+            } else {
+                state.preset_status = saved.error().message;
             }
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button(L("应用", "Apply")) && state.preset_index >= 0) {
-        const fs::path path = fs::path(state.presets_directory) /
-                              (state.preset_names[static_cast<std::size_t>(state.preset_index)] +
-                               ".json");
-        auto loaded = sbp::load_settings_file(path.string());
-        if (loaded.ok()) {
-            state.settings = loaded.value();
-            state.dirty = true;
-            state.force_render = true;
-            state.last_change = Clock::now() - std::chrono::seconds(1);
-            state.preset_status = std::string(L("已应用: ", "Applied: ")) + path.string();
+    ImGui::BeginDisabled(selected == nullptr || !selected->error.empty());
+    if (ImGui::Button(L("应用", "Apply"))) {
+        const std::string path = selected->path;
+        apply_preset_file(state, path);
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    const bool deletable = selected != nullptr && selected->scope == sbp::PresetScope::User;
+    ImGui::BeginDisabled(!deletable);
+    if (ImGui::Button(state.preset_confirm_delete ? L("确认删除", "Confirm delete")
+                                                  : L("删除", "Delete"))) {
+        if (!state.preset_confirm_delete) {
+            state.preset_confirm_delete = true;
+            state.preset_pending_name = selected->name;
+            state.preset_status =
+                std::string(L("再点一次删除: ", "Click again to delete: ")) + selected->name;
         } else {
-            state.preset_status = loaded.error().message;
+            const std::string path = selected->path;
+            fs::remove(path, ec);
+            state.preset_confirm_delete = false;
+            state.preset_pending_name.clear();
+            state.preset_loaded_path.clear();
+            state.preset_entries.clear();
+            state.preset_index = -1;
+            state.preset_refresh_pending = true;
+            state.preset_status = ec ? ec.message() : std::string(L("已删除", "Deleted"));
         }
     }
-    ImGui::SameLine();
-    if (ImGui::Button(L("删除", "Delete")) && state.preset_index >= 0) {
-        const fs::path path = fs::path(state.presets_directory) /
-                              (state.preset_names[static_cast<std::size_t>(state.preset_index)] +
-                               ".json");
-        std::error_code ec;
-        fs::remove(path, ec);
-        state.preset_status = ec ? ec.message() : std::string(L("已删除", "Deleted"));
-        state.preset_index = -1;
-        refresh_presets(state);
+    ImGui::EndDisabled();
+
+    if (ImGui::Button(L("导入…", "Import…"))) {
+        import_preset_dialog(state);
     }
+    ImGui::SameLine();
+    if (ImGui::Button(L("导出…", "Export…"))) {
+        export_preset_dialog(state);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(L("目录", "Folder"))) {
+        reveal_presets_folder(state);
+    }
+
+    ImGui::Checkbox(L("自动应用同目录 preset.json", "Auto-apply folder preset.json"),
+                    &state.preset_auto_folder);
     ImGui::SameLine();
     if (ImGui::Button(L("恢复默认", "Reset"))) {
         state.settings = sbp::RenderSettings{};
+        state.preset_loaded_path.clear();
         state.dirty = true;
         state.force_render = true;
         state.last_change = Clock::now() - std::chrono::seconds(1);
     }
-    if (!state.preset_status.empty()) ImGui::TextDisabled("%s", state.preset_status.c_str());
+    if (!state.preset_status.empty()) ImGui::TextWrapped("%s", state.preset_status.c_str());
 }
 
 void draw_controls(AppState& state) {
@@ -867,8 +1106,8 @@ void draw_controls(AppState& state) {
     draw_environment_section(state);
     draw_background_section(state);
     draw_material_response_section(state);
-    draw_output_section(state);
     draw_preset_section(state);
+    draw_output_section(state);
     ImGui::Separator();
     ImGui::TextDisabled("%s", L("拖动=草稿；松手 0.3s 后全质量", "Drag = draft; release = full"));
     if (ImGui::Button(L("说明", "About"))) state.show_help = true;
@@ -999,7 +1238,7 @@ void process_frames(AppState& state) {
 void schedule_renders(AppState& state) {
     const Clock::time_point now = Clock::now();
     if (!state.has_material) return;
-    if (!same_settings(state.settings, state.last_seen)) {
+    if (!sbp::settings_equal(state.settings, state.last_seen)) {
         state.last_seen = state.settings;
         state.dirty = true;
         state.last_change = now;
@@ -1044,6 +1283,14 @@ void draw_menu(AppState& state) {
             scan_library(state);
         }
         ImGui::Separator();
+        if (ImGui::MenuItem(L("导入预设…", "Import preset…"))) import_preset_dialog(state);
+        if (ImGui::MenuItem(L("导出当前参数为预设…", "Export settings as preset…"))) {
+            export_preset_dialog(state);
+        }
+        if (ImGui::MenuItem(L("打开预设目录", "Show presets folder"))) {
+            reveal_presets_folder(state);
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem(L("退出", "Quit"))) {
             [NSApp terminate:nil];
         }
@@ -1085,6 +1332,12 @@ void draw_help(AppState& state) {
                                   "EXR for compositing, PNG for catalogue thumbnails"));
         ImGui::BulletText("%s", L("后端切到 CPU 可对比参考实现，速度约慢 5-10 倍",
                                   "Switch to CPU to compare with the reference renderer"));
+        ImGui::BulletText(
+            "%s", L("调好效果后「保存」写入预设目录，「导出…」得到一个可发给别人的 JSON，"
+                    "对方「导入…」即可复现；把同名 preset.json 放进贴图目录，扫描时自动套用。",
+                    "Save writes to the preset folder; Export produces a JSON you can hand to "
+                    "someone else (Import restores it). A preset.json inside a texture folder is "
+                    "applied automatically on scan."));
     }
     ImGui::End();
 }
@@ -1157,7 +1410,11 @@ void init_app(AppState& state) {
     else if (g_initial_backend == "metal") state.backend_index = 0;
     std::snprintf(state.path_buffer, sizeof(state.path_buffer), "%s",
                   state.library_path.c_str());
-    state.presets_directory = presets_dir();
+    state.presets_directory = sbp::user_presets_dir();
+    {
+        std::error_code ec;
+        fs::create_directories(state.presets_directory, ec);
+    }
     refresh_presets(state);
     state.worker.start();
     state.worker_started = true;
@@ -1165,6 +1422,20 @@ void init_app(AppState& state) {
     if (fs::exists(state.library_path, ec)) scan_library(state);
     else state.scan_status = L("把示例目录填进来，或点“浏览…”",
                                "Point the folder field at a texture library");
+
+    // --preset <name|file> is resolved after the scan so it can also name a preset
+    // that sits next to the textures, and then overrides the folder's own
+    // preset.json — an explicit flag beats the recognised convention.
+    if (!g_initial_preset.empty()) {
+        const auto roots = sbp::preset_roots(executable_directory(),
+                                             {state.material.source_dir, state.path_buffer});
+        auto resolved = sbp::resolve_preset(g_initial_preset, roots);
+        if (resolved.ok()) {
+            apply_preset_file(state, resolved.value());
+        } else {
+            std::fprintf(stderr, "[sbp-gui] preset: %s\n", resolved.error().message.c_str());
+        }
+    }
 }
 
 void shutdown_app(AppState& state) {
@@ -1420,6 +1691,8 @@ int main(int argc, const char* argv[]) {
             g_initial_backend = argv[++i];
         } else if (arg == "--settings" && i + 1 < argc) {
             g_initial_settings = argv[++i];
+        } else if (arg == "--preset" && i + 1 < argc) {
+            g_initial_preset = argv[++i];
         } else if (arg == "--drag-test" && i + 1 < argc) {
             g_drag_test_frames = std::atoi(argv[++i]);
         } else if (arg == "--trace") {
@@ -1427,10 +1700,12 @@ int main(int argc, const char* argv[]) {
         } else if (arg == "--help" || arg == "-h") {
             std::printf(
                 "sbp-gui — interactive lighting editor\n"
-                "  sbp-gui [--library <dir>] [--backend metal|cpu]\n"
-                "      open the editor on a texture library\n"
-                "  sbp-gui --capture <a.png> [--frames N] [--library <dir>]\n"
-                "      render the UI offscreen, save a PNG, exit (layout smoke test)\n");
+                "  sbp-gui [--library <dir>] [--backend metal|cpu] [--preset <name|file>]\n"
+                "      open the editor on a texture library, optionally from a preset\n"
+                "  sbp-gui --capture <a.png> [--frames N] [--library <dir>] [--preset ...]\n"
+                "      render the UI offscreen, save a PNG, exit (layout smoke test)\n"
+                "  presets live in ~/Library/Application Support/ShaderBallPreview/presets,\n"
+                "  next to the app (Presets/) and in the material folder (preset.json)\n");
             return 0;
         }
     }

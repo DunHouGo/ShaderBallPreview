@@ -150,6 +150,7 @@ Samples/plank_flooring_04 示例素材
 ./out/build/macos-release/bin/sbp-gui                       # 默认打开示例套图
 ./out/build/macos-release/bin/sbp-gui --library /path/libs  # 指定素材库根目录
 ./out/build/macos-release/bin/sbp-gui --backend cpu         # 强制 CPU 后端
+./out/build/macos-release/bin/sbp-gui --preset "Studio soft" # 启动即套用预设
 ./out/build/macos-release/bin/sbp-gui --settings preset.json  # 启动即载入参数
 ```
 
@@ -171,17 +172,26 @@ Samples/plank_flooring_04 示例素材
 | 环境 | 等距柱状 HDR/EXR 贴图、强度、绕 Y 旋转（留空 = 解析式影棚） |
 | 背景与相机 | 透明/渐变/纯色、背景色、曝光、色调映射、相机方位/俯仰/距离/视野 |
 | 材质响应 | UV 平铺、法线强度、置换强度 |
+| 预设（外观） | 三处来源的预设下拉、保存 / 应用 / 删除 / 导入 / 导出、同目录 `preset.json` 自动套用 |
 | 输出与后端 | 宽、高、采样、Metal/CPU、导出 PNG / EXR |
-| 预设 | 保存 / 应用 / 删除 / 恢复默认，存于 `~/Library/Application Support/ShaderBallPreview/presets/` |
 
-预设文件就是 `RenderSettings` 的 JSON，可手工编辑，也可被 CLI 复用：
+预设把「全部可调参数 + 名称/描述/作者/时间」存成一个 JSON，可保存复用、导出给别人、或跟着贴图目录走：
 
-```json
-{ "settings_version": 1, "width": 768, "spp": 16, "tonemap": "agx", "exposure": 0.8,
-  "background": "gradient",
-  "lighting": { "key_azimuth_deg": -120, "key_elevation_deg": 52, "key_intensity": 2.6,
-                "ground_plane": true } }
+| 作用域 | 位置 |
+|--------|------|
+| 内置 | `<可执行文件>/Presets/`（仓库里是 `presets/`） |
+| 用户 | `~/Library/Application Support/ShaderBallPreview/presets/` |
+| 材质目录 | 贴图目录里的 `preset.json` / `*.preset.json`（扫描时自动套用） |
+
+```bash
+sbp presets                                            # 列出可见预设
+sbp render examples/plank_flooring_04 --preset "Catalogue flat" --out flat.png
+sbp batch  examples --preset "Studio soft"             # 整批同一外观
 ```
+
+`--preset` 只提供基准，命令行上出现的开关仍会覆盖它。文件格式与跨机器共享的细节见
+[`docs/USAGE.md`](docs/USAGE.md) 的「预设」小节：`settings` 仍是同一套 `RenderSettings` schema，
+外面只多一层 `preset` 元数据；旧的裸参数文档也能直接当预设读。
 
 **离屏截图**（布局回归用，不弹窗、不需要屏幕录制权限）：
 
@@ -353,13 +363,14 @@ Apple Silicon 上可设 `4` 或 `0`）与贴图分辨率。
 ## 开发与测试
 
 ```bash
-# 全量测试（当前 6 项：smoke / 管线 / 贴图格式 / 批量 / 设置 JSON / 识别回归）
+# 全量测试（当前 7 项：smoke / 管线 / 贴图格式 / 批量 / 设置 JSON / 预设 / 识别回归）
 ctest --test-dir out/build/macos-release --output-on-failure
 
 # 指定单项
 ./out/build/macos-release/tests/sbp_texture_tests      # TIFF/EXR 解码
 ./out/build/macos-release/tests/sbp_batch_tests        # 批量契约（含同名输出消歧）
-./out/build/macos-release/tests/sbp_settings_tests     # 预设 JSON
+./out/build/macos-release/tests/sbp_settings_tests     # 设置 JSON
+./out/build/macos-release/tests/sbp_preset_tests       # 预设 schema / 作用域 / 名称清洗
 ./out/build/macos-release/tests/sbp_detect_tests       # 识别回归（4K 大小写 / 残干 / 深度）
 
 # GUI 布局回归（离屏渲染 UI 并保存 PNG）

@@ -231,4 +231,40 @@ Result<RenderSettings> load_settings_file(const std::string& path) {
     return parsed.value();
 }
 
+bool settings_equal(const RenderSettings& a, const RenderSettings& b) {
+    if (a.width != b.width || a.height != b.height || a.spp != b.spp ||
+        a.tonemap != b.tonemap || a.background != b.background ||
+        a.wireframe_overlay != b.wireframe_overlay) {
+        return false;
+    }
+    if (a.exposure != b.exposure || a.tiling != b.tiling ||
+        a.normal_strength != b.normal_strength || a.height_strength != b.height_strength) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (a.bg_color[i] != b.bg_color[i]) return false;
+    }
+    const CameraSettings& ca = a.camera;
+    const CameraSettings& cb = b.camera;
+    if (ca.yaw_deg != cb.yaw_deg || ca.pitch_deg != cb.pitch_deg ||
+        ca.distance_scale != cb.distance_scale || ca.fov_y_deg != cb.fov_y_deg) {
+        return false;
+    }
+    const LightingSettings& la = a.lighting;
+    const LightingSettings& lb = b.lighting;
+    if (la.envmap_path != lb.envmap_path || la.env_intensity != lb.env_intensity ||
+        la.env_rotation_deg != lb.env_rotation_deg || la.key_intensity != lb.key_intensity ||
+        la.key_azimuth_deg != lb.key_azimuth_deg ||
+        la.key_elevation_deg != lb.key_elevation_deg || la.key_size_deg != lb.key_size_deg ||
+        la.fill_intensity != lb.fill_intensity || la.rim_intensity != lb.rim_intensity ||
+        la.ambient != lb.ambient || la.ground_plane != lb.ground_plane) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (la.key_color[i] != lb.key_color[i]) return false;
+        if (la.fill_color[i] != lb.fill_color[i]) return false;
+    }
+    return true;
+}
+
 }  // namespace sbp

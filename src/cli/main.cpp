@@ -2,9 +2,10 @@
 //
 // sbp-cli: command-line front end.
 //
-// Commands: detect | render | batch | backends | version
+// Commands: detect | render | batch | presets | backends | version
 // Lighting knobs mirror the reference PBR viewer (key azimuth/elevation/intensity,
-// ambient fill) and extend it with an analytic studio environment.
+// ambient fill) and extend it with an analytic studio environment. A preset
+// supplies the base look; only flags that were actually passed override it.
 
 #include <algorithm>
 #include <cstdio>
@@ -13,9 +14,15 @@
 #include <string>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <cstdint>
+#endif
+
 #include "nlohmann/json.hpp"
 #include "sbp/api.hpp"
 #include "sbp/render/backend.hpp"
+#include "sbp/render/preset.hpp"
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -37,8 +44,14 @@ void print_usage() {
         "  detect <dir>        Scan a texture library, write .pbr.json sidecars\n"
         "  render <dir|json>   Render one shader-ball preview\n"
         "  batch <dir>         Render every detected material set\n"
+        "  presets [dir]       List presets visible to this binary\n"
         "  backends            List usable render backends\n"
         "  version             Print version and build info\n"
+        "\n"
+        "PRESETS\n"
+        "  --preset <name|file> Base look from a preset (flags below still override)\n"
+        "                       Searched: <exe>/Presets, <dir>/preset.json,\n"
+        "                       ~/Library/Application Support/ShaderBallPreview/presets\n"
         "\n"
         "OUTPUT\n"
         "  --out <path>        Output file or directory (default: renders/)\n"
@@ -78,6 +91,7 @@ void print_usage() {
         "  --camera-yaw <deg>    Orbit azimuth                      (default 0)\n"
         "  --camera-pitch <deg>  Orbit elevation                    (default 8)\n"
         "  --distance <f>        Distance scale                     (default 1.0)\n"
+        "  --fov <deg>           Vertical field of view             (default 32)\n"
         "\n"
         "DETECTION / BACKEND\n"
         "  --profile <id>      Restrict to one profile (gsg|polyhaven|fab|polygon)\n"
@@ -117,12 +131,14 @@ struct Args {
     std::string envmap;
     std::string key_color;
     std::string fill_color;
+    std::string preset;
     float rim_intensity = 1.0f;
     float key_size = 3.0f;
     float ambient = 0.0f;
     float camera_yaw = 0.0f;
     float camera_pitch = 8.0f;
     float distance = 1.0f;
+    float fov = 32.0f;
     bool floor = false;
     bool floor_explicit = false;
     bool refresh = false;
@@ -131,6 +147,7 @@ struct Args {
     bool stop_on_error = false;
     bool json = false;
     bool quiet = false;
+    std::vector<std::string> given;   // flags actually present on the command line
 };
 
 bool parse_args(int argc, char** argv, Args& args) {
@@ -196,6 +213,10 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.camera_pitch = std::stof(next("--camera-pitch"));
         } else if (a == "--distance") {
             args.distance = std::stof(next("--distance"));
+        } else if (a == "--fov") {
+            args.fov = std::stof(next("--fov"));
+        } else if (a == "--preset") {
+            args.preset = next("--preset");
         } else if (a == "--envmap") {
             args.envmap = next("--envmap");
         } else if (a == "--key-color") {
@@ -233,6 +254,8 @@ bool parse_args(int argc, char** argv, Args& args) {
             if (args.command.empty()) args.command = a;
             else args.positional.push_back(a);
         }
+        // Remember what was passed explicitly: a preset supplies everything else.
+        if (a.size() >= 2 && a[0] == '-' && a[1] == '-') args.given.push_back(a);
     }
     return true;
 }
@@ -264,55 +287,121 @@ sbp::DetectOptions detect_options(const Args& args) {
     return options;
 }
 
+std::string executable_directory() {
+#if defined(__APPLE__)
+    char raw[4096];
+    std::uint32_t size = sizeof(raw);
+    if (_NSGetExecutablePath(raw, &size) == 0) {
+        std::error_code ec;
+        const fs::path resolved = fs::weakly_canonical(fs::path(raw), ec);
+        return (ec ? fs::path(raw) : resolved).parent_path().string();
+    }
+#elif defined(__linux__)
+    std::error_code ec;
+    const fs::path link = fs::read_symlink("/proc/self/exe", ec);
+    if (!ec) return link.parent_path().string();
+#endif
+    std::error_code ec;
+    return fs::current_path(ec).string();
+}
+
+std::string material_directory(const Args& args) {
+    if (args.positional.empty()) return {};
+    std::error_code ec;
+    const fs::path path = args.positional.front();
+    return fs::is_directory(path, ec) ? path.string() : path.parent_path().string();
+}
+
+std::vector<sbp::PresetRoot> preset_roots_for(const Args& args) {
+    const std::string directory = material_directory(args);
+    const std::vector<std::string> material_dirs =
+        directory.empty() ? std::vector<std::string>{} : std::vector<std::string>{directory};
+    return sbp::preset_roots(executable_directory(), material_dirs);
+}
+
+/// Preset first, then only the flags that were actually passed. Anything not on
+/// the command line keeps the value the preset (or the struct default) supplied,
+/// so `--preset studio --spp 64` changes exactly one knob.
 sbp::RenderSettings render_settings(const Args& args) {
     sbp::RenderSettings settings;
-    settings.width = static_cast<std::uint32_t>(std::max(args.width, 16));
-    settings.height = static_cast<std::uint32_t>(std::max(args.height, 16));
-    settings.spp = static_cast<std::uint32_t>(std::clamp(args.spp, 1, 64));
-    settings.tiling = args.tiling;
-    settings.exposure = args.exposure;
-    settings.normal_strength = args.normal_strength;
-    settings.height_strength = args.height_strength;
-    settings.camera.yaw_deg = args.camera_yaw;
-    settings.camera.pitch_deg = args.camera_pitch;
-    settings.camera.distance_scale = args.distance;
-    settings.lighting.key_azimuth_deg = args.key_azimuth;
-    settings.lighting.key_elevation_deg = args.key_elevation;
-    settings.lighting.key_intensity = args.key_intensity;
-    settings.lighting.fill_intensity = args.fill_intensity;
-    settings.lighting.env_intensity = args.env_intensity;
-    settings.lighting.env_rotation_deg = args.env_rotation;
-    settings.lighting.ground_plane = args.floor;
-    settings.lighting.envmap_path = args.envmap;
-    settings.lighting.rim_intensity = args.rim_intensity;
-    settings.lighting.key_size_deg = args.key_size;
-    settings.lighting.ambient = args.ambient;
+    if (!args.preset.empty()) {
+        const auto roots = preset_roots_for(args);
+        auto resolved = sbp::resolve_preset(args.preset, roots);
+        if (!resolved.ok()) {
+            std::fprintf(stderr, "error: %s\n", resolved.error().message.c_str());
+            std::exit(kExitRuntime);
+        }
+        auto loaded = sbp::load_preset_file(resolved.value());
+        if (!loaded.ok()) {
+            std::fprintf(stderr, "error: preset %s: %s\n", resolved.value().c_str(),
+                         loaded.error().message.c_str());
+            std::exit(kExitRuntime);
+        }
+        settings = loaded.value().settings;
+        if (!args.quiet && !args.json) {
+            std::fprintf(stderr, "note: preset '%s' (%s)\n", loaded.value().name.c_str(),
+                         resolved.value().c_str());
+        }
+    }
 
-    if (!args.key_color.empty() && !parse_hex_linear(args.key_color, settings.lighting.key_color)) {
+    const auto given = [&args](const char* flag) {
+        return std::find(args.given.begin(), args.given.end(), flag) != args.given.end();
+    };
+    if (given("--width")) settings.width = static_cast<std::uint32_t>(std::max(args.width, 16));
+    if (given("--height")) settings.height = static_cast<std::uint32_t>(std::max(args.height, 16));
+    if (given("--spp")) settings.spp = static_cast<std::uint32_t>(std::clamp(args.spp, 1, 64));
+    if (given("--tiling")) settings.tiling = args.tiling;
+    if (given("--exposure")) settings.exposure = args.exposure;
+    if (given("--normal-strength")) settings.normal_strength = args.normal_strength;
+    if (given("--height-strength")) settings.height_strength = args.height_strength;
+    if (given("--camera-yaw")) settings.camera.yaw_deg = args.camera_yaw;
+    if (given("--camera-pitch")) settings.camera.pitch_deg = args.camera_pitch;
+    if (given("--distance")) settings.camera.distance_scale = args.distance;
+    if (given("--fov")) settings.camera.fov_y_deg = args.fov;
+    if (given("--key-azimuth")) settings.lighting.key_azimuth_deg = args.key_azimuth;
+    if (given("--key-elevation")) settings.lighting.key_elevation_deg = args.key_elevation;
+    if (given("--key-intensity")) settings.lighting.key_intensity = args.key_intensity;
+    if (given("--fill-intensity")) settings.lighting.fill_intensity = args.fill_intensity;
+    if (given("--env-intensity")) settings.lighting.env_intensity = args.env_intensity;
+    if (given("--env-rotation")) settings.lighting.env_rotation_deg = args.env_rotation;
+    if (given("--envmap")) settings.lighting.envmap_path = args.envmap;
+    if (given("--rim-intensity")) settings.lighting.rim_intensity = args.rim_intensity;
+    if (given("--key-size")) settings.lighting.key_size_deg = args.key_size;
+    if (given("--ambient")) settings.lighting.ambient = args.ambient;
+
+    if (given("--key-color") &&
+        !parse_hex_linear(args.key_color, settings.lighting.key_color)) {
         std::fprintf(stderr, "warn: --key-color expects RRGGBB, ignoring\n");
     }
-    if (!args.fill_color.empty() &&
+    if (given("--fill-color") &&
         !parse_hex_linear(args.fill_color, settings.lighting.fill_color)) {
         std::fprintf(stderr, "warn: --fill-color expects RRGGBB, ignoring\n");
     }
 
-    if (args.tonemap == "agx") settings.tonemap = sbp::Tonemap::Agx;
-    else if (args.tonemap == "reinhard") settings.tonemap = sbp::Tonemap::Reinhard;
-    else if (args.tonemap == "linear") settings.tonemap = sbp::Tonemap::Linear;
-    else settings.tonemap = sbp::Tonemap::Aces;
-
-    if (args.bg == "transparent") {
-        settings.background = sbp::BgMode::Transparent;
-        // An alpha cut-out must not contain the ground plane: it would be an
-        // opaque sheet across the whole lower half. --floor overrides.
-        if (!args.floor_explicit) settings.lighting.ground_plane = false;
-    } else if (args.bg == "gradient") {
-        settings.background = sbp::BgMode::Gradient;
-    } else {
-        settings.background = sbp::BgMode::Solid;
+    if (given("--tonemap")) {
+        if (args.tonemap == "agx") settings.tonemap = sbp::Tonemap::Agx;
+        else if (args.tonemap == "reinhard") settings.tonemap = sbp::Tonemap::Reinhard;
+        else if (args.tonemap == "linear") settings.tonemap = sbp::Tonemap::Linear;
+        else settings.tonemap = sbp::Tonemap::Aces;
     }
 
-    if (!args.bg_color.empty()) {
+    if (given("--bg")) {
+        if (args.bg == "transparent") {
+            settings.background = sbp::BgMode::Transparent;
+            // An alpha cut-out must not contain the ground plane: it would be an
+            // opaque sheet across the whole lower half. --floor overrides.
+            if (!args.floor_explicit) settings.lighting.ground_plane = false;
+        } else if (args.bg == "gradient") {
+            settings.background = sbp::BgMode::Gradient;
+        } else {
+            settings.background = sbp::BgMode::Solid;
+        }
+    }
+    if (given("--floor") || given("--no-floor")) {
+        settings.lighting.ground_plane = args.floor;
+    }
+
+    if (given("--bg-color")) {
         unsigned int rgb = 0;
         std::sscanf(args.bg_color.c_str(), "%x", &rgb);
         settings.bg_color[0] = static_cast<float>((rgb >> 16) & 0xFF) / 255.0f;
@@ -369,6 +458,45 @@ void print_set(const sbp::MaterialSet& set, bool quiet) {
     for (const auto& warning : set.warnings) {
         std::printf("    ! %s\n", warning.c_str());
     }
+}
+
+int cmd_presets(const Args& args) {
+    const auto roots = preset_roots_for(args);
+    const auto entries = sbp::list_presets(roots);
+    if (args.json) {
+        json list = json::array();
+        for (const auto& info : entries) {
+            list.push_back({{"name", info.name},
+                            {"id", info.id},
+                            {"scope", sbp::to_string(info.scope)},
+                            {"path", info.path},
+                            {"description", info.description},
+                            {"author", info.author},
+                            {"legacy", info.legacy},
+                            {"error", info.error}});
+        }
+        std::printf("%s\n", json{{"presets", list}}.dump(2).c_str());
+        return entries.empty() ? kExitRuntime : kExitOk;
+    }
+    if (entries.empty()) {
+        std::printf("no presets found; searched:\n");
+        for (const auto& root : roots) {
+            std::printf("  %-8s %s\n", sbp::to_string(root.scope), root.directory.c_str());
+        }
+        return kExitRuntime;
+    }
+    for (const auto& info : entries) {
+        std::printf("%-22s %-8s %s\n", info.name.c_str(), sbp::to_string(info.scope),
+                    info.path.c_str());
+        if (!info.error.empty()) {
+            std::printf("    ! %s\n", info.error.c_str());
+        } else if (!info.description.empty()) {
+            std::printf("    %s\n", info.description.c_str());
+        }
+    }
+    std::printf("\n%zu preset(s); save new ones in %s\n", entries.size(),
+                sbp::user_presets_dir().c_str());
+    return kExitOk;
 }
 
 int cmd_detect(const Args& args) {
@@ -609,6 +737,8 @@ int main(int argc, char** argv) {
         for (const auto& name : sbp::available_backends()) std::printf("%s\n", name.c_str());
         return kExitOk;
     }
+
+    if (args.command == "presets") return cmd_presets(args);
 
     if (args.command == "detect" || args.command == "render" || args.command == "batch") {
         if (args.positional.empty()) {

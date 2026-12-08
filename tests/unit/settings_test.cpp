@@ -130,6 +130,15 @@ int main() {
               "a newer settings_version is refused instead of guessed at");
     }
 
+    // ---- equality helper: the GUI uses it for dirty state and the preset panel
+    {
+        sbp::RenderSettings a = source;
+        sbp::RenderSettings b = source;
+        check(sbp::settings_equal(a, b), "identical settings compare equal");
+        b.lighting.key_azimuth_deg += 1.0f;
+        check(!sbp::settings_equal(a, b), "a changed knob breaks equality");
+    }
+
     // ---- file roundtrip
     {
         const fs::path path = fs::temp_directory_path() / "sbp_settings_test.json";

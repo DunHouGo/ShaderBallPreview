@@ -26,4 +26,9 @@ namespace sbp {
 
 [[nodiscard]] Result<RenderSettings> load_settings_file(const std::string& path);
 
+/// Field-wise equality, used by the GUI to detect edits (and by the preset panel
+/// to show "modified"). Exact float comparison is intentional: any slider move
+/// that changes the stored value must re-render.
+[[nodiscard]] bool settings_equal(const RenderSettings& a, const RenderSettings& b);
+
 }  // namespace sbp

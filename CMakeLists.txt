@@ -119,6 +119,7 @@ add_library(sbp_core STATIC
     src/render/cpu_backend.cpp
     src/render/image_io.cpp
     src/render/settings_io.cpp
+    src/render/preset.cpp
     src/render/exr_tiny.cpp
     src/render/tiff_io.cpp
     ${PROJECT_SOURCE_DIR}/third_party/miniz/miniz.c

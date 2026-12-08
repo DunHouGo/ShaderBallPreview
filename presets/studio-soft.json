@@ -1,0 +1,39 @@
+{
+  "preset_version": 1,
+  "preset": {
+    "name": "Studio soft",
+    "description": "Two broad sources, low contrast — kind to rough wood and fabric",
+    "author": "ShaderBallPreview",
+    "created": "2026-12-08T00:00:00Z"
+  },
+  "settings": {
+    "settings_version": 1,
+    "width": 768,
+    "height": 768,
+    "spp": 16,
+    "tonemap": "aces",
+    "exposure": 0.1,
+    "tiling": 2.0,
+    "normal_strength": 1.0,
+    "height_strength": 0.35,
+    "background": "gradient",
+    "camera": {
+      "yaw_deg": 0.0,
+      "pitch_deg": 8.0,
+      "distance_scale": 1.0,
+      "fov_y_deg": 32.0
+    },
+    "lighting": {
+      "key_azimuth_deg": -60.0,
+      "key_elevation_deg": 30.0,
+      "key_intensity": 2.2,
+      "key_size_deg": 7.0,
+      "key_color": [1.0, 0.95, 0.88],
+      "fill_intensity": 0.45,
+      "fill_color": [0.72, 0.81, 0.95],
+      "rim_intensity": 1.4,
+      "ambient": 0.02,
+      "ground_plane": false
+    }
+  }
+}

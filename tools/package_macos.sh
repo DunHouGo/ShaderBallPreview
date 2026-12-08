@@ -125,6 +125,12 @@ if [[ -d "${SAMPLE_SRC}" ]]; then
     cp "${SAMPLE_SRC}"/*.jpg "${SAMPLE_SRC}"/*.exr "${SAMPLE_SRC}"/*.png "${SAMPLE_SRC}"/*.json "${SAMPLE_DST}/" 2>/dev/null || true
 fi
 
+# ------------------------------------------------------------------ 预设
+if [[ -d presets ]]; then
+    mkdir -p "${DIST}/Presets"
+    cp presets/*.json "${DIST}/Presets/" 2>/dev/null || true
+fi
+
 # ------------------------------------------------------------------ 启动脚本 + 说明
 cat > "${DIST}/启动编辑器.command" <<'LAUNCH'
 #!/bin/sh
@@ -148,15 +154,26 @@ ShaderBallPreview ${VERSION}（macOS ${ARCH}）
   ./sbp backends                     列出可用后端（期望 metal / cpu）
   ./sbp render Samples/plank_flooring_04 --out preview.png --width 512 --spp 16
   ./sbp batch  Samples --out renders --width 512 --workers 4 --json
+  ./sbp presets                      列出可用预设（Presets/ 与用户目录）
+  ./sbp render Samples/plank_flooring_04 --preset "Studio soft" --out soft.png
   ./sbp --help                       全部参数
 
 三、可以试这些
   ./sbp render Samples/plank_flooring_04 --bg transparent --out alpha.png
   ./sbp render Samples/plank_flooring_04 --bg gradient --floor --out studio.png
   ./sbp render Samples/plank_flooring_04 --key-azimuth 120 --key-intensity 3 --out key.png
+  ./sbp render Samples/plank_flooring_04 --preset "Catalogue flat" --out flat.png
   SBP_DISABLE_GPU=1 ./sbp render Samples/plank_flooring_04 --out cpu.png --json
 
-四、说明
+四、预设（把满意的效果存下来复用 / 发给别人）
+  编辑器左侧「预设（外观）」：调好参数后「保存」写入
+      ~/Library/Application Support/ShaderBallPreview/presets/<名称>.json
+  「导出…」得到一个 JSON 文件，别人「导入…」即可复现同一效果；
+  「目录」直接打开预设目录。随包 Presets/ 里有两个内置预设（Studio soft / Catalogue flat）。
+  想跟着贴图走：把文件命名为 preset.json 放进贴图目录，扫描该目录时自动套用。
+  命令行同样可用：./sbp presets 列出，./sbp render <目录> --preset "名字" 渲染。
+
+五、说明
   - 本包已把所需的 OpenEXR 动态库放在 lib/，拷到别的 Mac 也能直接运行；
     首次打开若被 Gatekeeper 拦截，右键 → 打开，或执行：
         xattr -dr com.apple.quarantine /path/to/本目录

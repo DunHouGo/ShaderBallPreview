@@ -47,6 +47,7 @@ Metal 是系统框架，不产生分发字节。
 sbp detect <dir>          扫描目录，识别材质套图并写出 <set>.pbr.json
 sbp render <dir|json>     渲染单张材质球预览
 sbp batch <dir>           扫描 + 批量渲染
+sbp presets [dir]         列出内置 / 用户 / 材质目录三处的预设
 sbp backends              列出可用渲染后端
 sbp version               版本与构建信息
 ```
@@ -101,6 +102,7 @@ sbp version               版本与构建信息
 | `--out <path>` | `renders/<set>.png` | 可为文件或目录；扩展名决定格式（.png / .jpg / .exr / .bmp） |
 | `--width` / `--height` | 512 / 512 | 输出尺寸 |
 | `--spp` | 16 | 目标采样数（1–64），内部按 `round(sqrt(spp))²` 网格抖动：8 实际为 9、30 实际为 25，`--json` 的 `stats.samples` 给出真实值 |
+| `--preset <name｜file>` | 空 | 预设名或 JSON 路径；只作为基准，命令行上出现的其它开关仍覆盖它 |
 
 ### 灯光
 
@@ -174,6 +176,7 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 | `--camera-yaw <deg>` | 0 |
 | `--camera-pitch <deg>` | 8 |
 | `--distance <f>` | 1.0（1.0 = 球体约占画面 72%） |
+| `--fov <deg>` | 32 |
 
 ### 背景语义（重点）
 
@@ -303,21 +306,87 @@ out/build/macos-release/bin/sbp-gui --library libs/ --backend cpu
 面板分区：**材质套图**（目录、扫描、浏览、套图下拉、绑定明细）、**灯光**（主光方位/仰角/强度/尺寸/颜色、
 补光、轮廓、平坦环境、影棚地面）、**环境**（HDR/EXR 选择、强度、旋转）、**背景与相机**（模式、背景色、
 曝光、色调映射、相机方位/俯仰/距离/视野）、**材质响应**（平铺、法线强度、置换强度）、
-**输出与后端**（宽、高、采样、Metal/CPU、导出 PNG/EXR）、**预设**。
+**预设（外观）**、**输出与后端**（宽、高、采样、Metal/CPU、导出 PNG/EXR）。
 
 | 项 | 说明 |
 |----|------|
 | 灯光颜色 | 用十六进制/取色器按 **sRGB** 编辑，内部转线性；背景色本身就是显示空间值 |
-| 预设 | 存到 `~/Library/Application Support/ShaderBallPreview/presets/<name>.json`，schema 与 `settings_io` 一致（M4 的 Python/MCP 会复用），可保存 / 应用 / 删除 / 恢复默认 |
+| 预设 | 覆盖全部可调参数（除与本机相关的后端），可保存 / 应用 / 删除 / 导入 / 导出；详见下文「预设」 |
 | 导出 | 保存面板选择路径；导出任务在后台按全质量渲染后写盘，不阻塞界面 |
 | 体积 | `sbp-gui` 约 2.0 MB，独立可执行体；`macos-lite` 预设不构建它 |
+
+### 预设（把满意的效果存下来复用、发给别人）
+
+预设是一个 JSON 文件，包住「一份完整参数快照 + 名称/描述/作者/时间」。三个目录按顺序查找，
+后者的同名预设优先：
+
+| 作用域 | 位置 | 用途 |
+|--------|------|------|
+| 内置 `bundled` | `<可执行文件目录>/Presets/`，开发时仓库根目录 `presets/` | 随包分发的公共预设 |
+| 用户 `user` | `~/Library/Application Support/ShaderBallPreview/presets/`（Windows `%APPDATA%\ShaderBallPreview\presets`，Linux `~/.config/ShaderBallPreview/presets`） | 自己调的，保存默认写这里 |
+| 材质目录 `material` | 贴图目录（或其一层的 `presets/`）里的 `preset.json` / `*.preset.json` | 跟着素材走的“标准外观” |
+
+窗口里的操作：
+
+| 按钮 | 行为 |
+|------|------|
+| 下拉框 | 列出三处预设，标签带作用域（内置 / 用户 / 材质目录）；选择只改输入框，不改参数 |
+| 保存 | 写入用户目录；同名文件需要**再点一次**确认覆盖 |
+| 应用 | 载入所选预设的全部参数；参数被改过后会显示「参数已改动，尚未保存到预设」 |
+| 删除 | 仅用户作用域的预设可删，同样二次确认 |
+| 导入… / 导出… | 导入会把外部 JSON 规范化后复制进用户目录；导出另存一份可直接发给别人的 JSON |
+| 目录 | 在访达中打开用户预设目录 |
+| 自动应用同目录 preset.json | 扫描材质目录时，若存在 `preset.json` 或 `*.preset.json` 就自动套用（可关闭） |
+
+跨机器共享的两点处理：
+
+- 预设里的环境贴图是**绝对路径**。载入时若打不开，会依次尝试预设同目录、贴图目录、`textures/`
+  下的同名文件；仍找不到就清空该字段并提示「已改用解析式影棚」，而不是留一个坏路径。
+- 后端（Metal/CPU）、窗口状态不进预设——它们与本机能力有关，不是“外观”。
+
+文件格式（`settings` 与 CLI/GUI 的 `--settings` 完全同一套 schema，缺失字段取默认值）：
+
+```json
+{
+  "preset_version": 1,
+  "preset": {
+    "name": "Studio soft",
+    "description": "Two broad sources, low contrast",
+    "author": "dunhou",
+    "created": "2026-12-08T10:24:00Z"
+  },
+  "settings": {
+    "settings_version": 1,
+    "width": 768, "height": 768, "spp": 16,
+    "tonemap": "aces", "exposure": 0.1, "tiling": 2.0,
+    "background": "gradient",
+    "lighting": { "key_azimuth_deg": -60, "key_intensity": 2.2, "key_size_deg": 7 },
+    "camera": { "pitch_deg": 8, "fov_y_deg": 32 }
+  }
+}
+```
+
+早期只含参数的裸文档（没有 `preset` 包装）仍可直接当预设读取，界面里标为「旧格式文件」。
+
+命令行侧：
+
+```bash
+sbp presets                                   # 列出三处可见预设与来源
+sbp presets examples/plank_flooring_04 --json # 连同该目录内的 preset.json
+sbp render examples/plank_flooring_04 --preset "Studio soft" --out soft.png
+sbp render examples/plank_flooring_04 --preset "Studio soft" --width 1024  # 只覆盖宽度
+sbp batch  examples --preset "Catalogue flat" --workers 4                  # 整批同一外观
+```
+
+`--preset` 提供基准值，之后**只有命令行上真正出现的开关**才覆盖它（其余沿用预设）；
+`--preset` 接受预设名或直接的 JSON 路径。
 
 ![GUI 编辑器](images/gui_editor_studio.png)
 
 **离屏截图（布局回归）**：
 
 ```bash
-sbp-gui --capture /tmp/ui.png --frames 150 --settings preset.json
+sbp-gui --capture /tmp/ui.png --frames 150 --preset "Studio soft"
 ```
 
 在离屏 1440×900 纹理上渲染 UI 并保存 PNG，不依赖窗口可见性，也不受屏幕录制权限限制；
