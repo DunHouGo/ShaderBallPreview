@@ -73,6 +73,7 @@ desktop.ini
 
 # ---- Agent workspace data (local session memory, not source) ----
 .workbuddy/
+scratch/
 
 # ---- Example render output (generated) ----
 examples/out/

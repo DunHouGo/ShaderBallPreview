@@ -25,9 +25,9 @@ option(SBP_BUILD_PYTHON   "Build the pybind11 Python module"     OFF)
 option(SBP_BUILD_MCP      "Build the MCP stdio server"           OFF)
 option(SBP_BUILD_TESTS    "Build unit and integration tests"      ON)
 if(APPLE)
-    option(SBP_BUILD_GUI  "Build the interactive lighting editor (Dear ImGui + Metal)" ON)
+    option(SBP_BUILD_GUI  "Build the interactive lighting editor (Dear ImGui)" ON)
 else()
-    option(SBP_BUILD_GUI  "Build the interactive lighting editor (Dear ImGui + Metal)" OFF)
+    option(SBP_BUILD_GUI  "Build the interactive lighting editor (Dear ImGui)" ON)
 endif()
 option(SBP_BUILD_BENCH    "Build micro benchmarks"                OFF)
 option(SBP_ENABLE_VULKAN  "Enable the Vulkan/MoltenVK backend"    OFF)
@@ -365,6 +365,30 @@ if(APPLE AND SBP_BUILD_GUI)
     set_target_properties(sbp-gui PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     message(STATUS "GUI editor: enabled (Dear ImGui + Metal)")
+elseif(WIN32 AND SBP_BUILD_GUI)
+    add_library(sbp_imgui STATIC
+        third_party/imgui/imgui.cpp
+        third_party/imgui/imgui_draw.cpp
+        third_party/imgui/imgui_tables.cpp
+        third_party/imgui/imgui_widgets.cpp
+        third_party/imgui/backends/imgui_impl_win32.cpp
+        third_party/imgui/backends/imgui_impl_dx12.cpp
+    )
+    target_include_directories(sbp_imgui PUBLIC
+        ${PROJECT_SOURCE_DIR}/third_party/imgui
+        ${PROJECT_SOURCE_DIR}/third_party/imgui/backends)
+
+    add_executable(sbp-gui WIN32 src/gui/main_win32.cpp)
+    target_link_libraries(sbp-gui PRIVATE sbp_core sbp_imgui sbp_flags
+        d3d12 dxgi d3dcompiler ole32 comdlg32 shell32 dbghelp shlwapi user32 gdi32)
+    target_include_directories(sbp-gui PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
+    target_compile_definitions(sbp-gui PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    set_target_properties(sbp-gui PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    if(MSVC)
+        target_compile_options(sbp-gui PRIVATE /utf-8 /wd4100 /wd4189 /wd4706 /wd26495 /wd26812 /MP)
+    endif()
+    message(STATUS "GUI editor: enabled (Dear ImGui + Win32/DX12)")
 endif()
 
 # ---------------------------------------------------------------- CLI
