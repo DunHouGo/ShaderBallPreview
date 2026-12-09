@@ -34,6 +34,8 @@ sbp_test(sbp_detect_tests unit/detect_test.cpp)
 # Pure string work: the matcher is exercised without touching the filesystem.
 sbp_test(sbp_match_tests unit/match_test.cpp)
 
+sbp_test(sbp_output_name_tests unit/output_name_test.cpp)
+
 sbp_test(sbp_gpu_tests unit/gpu_test.cpp
     SBP_REPO_DIR="${PROJECT_SOURCE_DIR}")
 
@@ -46,5 +48,6 @@ add_test(NAME sbp_preset COMMAND sbp_preset_tests)
 add_test(NAME sbp_detect COMMAND sbp_detect_tests)
 add_test(NAME sbp_gpu COMMAND sbp_gpu_tests)
 add_test(NAME sbp_match COMMAND sbp_match_tests)
+add_test(NAME sbp_output_name COMMAND sbp_output_name_tests)
 set_tests_properties(sbp_pipeline PROPERTIES TIMEOUT 120)
 set_tests_properties(sbp_gpu PROPERTIES TIMEOUT 180)

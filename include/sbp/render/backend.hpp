@@ -92,7 +92,7 @@ struct RenderStats {
 struct PreviewRequest {
     MaterialSet material;
     RenderSettings settings;
-    std::string output_path;          // .png | .jpg | .exr inferred from extension
+    std::string output_path;          // .png | .jpg | .exr | .bmp | .webp inferred from extension
 };
 
 struct PreviewResult {
@@ -141,7 +141,7 @@ struct BackendSelection {
 /// Enumerate backends that can actually be initialised on this machine.
 [[nodiscard]] std::vector<std::string> available_backends();
 
-/// Write an ImageBuffer to disk (.png/.jpg/.exr by extension).
+/// Write an ImageBuffer to disk (.png/.jpg/.exr/.bmp/.webp by extension).
 [[nodiscard]] Result<bool> write_image(const ImageBuffer& image, const std::string& path);
 
 }  // namespace sbp

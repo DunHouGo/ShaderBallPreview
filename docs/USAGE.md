@@ -103,10 +103,42 @@ sbp version               版本与构建信息
 
 | 选项 | 默认 | 说明 |
 |------|------|------|
-| `--out <path>` | `renders/<set>.png` | 可为文件或目录；扩展名决定格式（.png / .jpg / .exr / .bmp） |
+| `--out <path>` | `renders/<set>.png` | 可为文件或目录；显式文件名的扩展名决定格式（.png / .jpg / .exr / .bmp / .webp） |
+| `--format <name>` | `png` | 生成文件名时的容器：`png` / `jpg` / `jpeg` / `exr` / `bmp` / `webp`（WebP 为无损编码，保留 alpha） |
+| `--filename <pat>` | 见下 | 生成文件名的模板，可用 token 见下表 |
+| `--tag <label>` | 空 | 往生成文件名里盖一个自定义标签 |
+| `--git-sha` | 关 | 同时把当前构建的 git 短 SHA 盖进文件名 |
+| `--tag-prefix` | 关 | 把标签放到材质名之前（默认放在之后） |
 | `--width` / `--height` | 512 / 512 | 输出尺寸 |
 | `--spp` | 16 | 目标采样数（1–64），内部按 `round(sqrt(spp))²` 网格抖动：8 实际为 9、30 实际为 25，`--json` 的 `stats.samples` 给出真实值 |
 | `--preset <name｜file>` | 空 | 预设名或 JSON 路径；只作为基准，命令行上出现的其它开关仍覆盖它 |
+
+默认模板：render 为 `{set_name}{ext}`，batch 为 `{set_name}_{w}x{h}{ext}`。可用 token：
+
+| token | 含义 |
+|-------|------|
+| `{set_name}` | 材质套名（CJK 目录名会转成平台原生编码） |
+| `{profile}` | 命名规则 profile id，如 `polyhaven` |
+| `{w}` / `{h}` | 渲染宽 / 高 |
+| `{tag}` | `--tag` 的标签，未指定则为空 |
+| `{git_sha}` | `--git-sha` 时的构建短 SHA，否则为空 |
+| `{stamp}` | `{tag}` 与 `{git_sha}` 用 `-` 连接，都为空时为空 |
+| `{ext}` | `--format` 对应的扩展名（含点） |
+
+`--tag` / `--git-sha` 且未指定 `--filename` 时，会在 `{set_name}` 旁自动插入 `{stamp}`：后置为 `<set>_<stamp><ext>`，`--tag-prefix` 时为 `<stamp>_<set><ext>`。显式 `--out` 带扩展名时以该扩展名为准（模板不生效）。替换是一次性的，标签里出现 `{...}` 不会被二次展开；未知 token 原样保留。模板中没有扩展名时会自动补上 `--format` 的扩展名。
+
+```bash
+# 提交前后可指认：材质名 + 标签 + 构建 SHA，PNG
+sbp render examples/plank_flooring_04 --tag before --git-sha --format png
+
+# 同一个材质，提交后跑一遍，输出为 WebP 无损
+sbp render examples/plank_flooring_04 --tag after --git-sha --format webp
+
+# 完全自定义：前缀式、含尺寸与 profile
+sbp render examples/plank_flooring_04 \
+    --filename '{stamp}_{set_name}_{w}x{h}_{profile}{ext}' \
+    --tag review --git-sha --format jpg
+```
 
 ### 灯光
 
@@ -258,7 +290,7 @@ sbp batch <library> --out renders/ --width 512 --spp 16 --workers 4
 
 行为：
 
-- 先 `detect` 一次，再按 `filename_pattern`（默认 `{set_name}_{w}x{h}.png`）输出。
+- 先 `detect` 一次，再按 `filename_pattern`（默认 `{set_name}_{w}x{h}{ext}`）输出；`--format` 决定 `{ext}`（也支持 `.webp`）。
 - **输出名冲突自动消歧**：不同子目录的同名套图（常见的 `wood`、`brick`）会输出为
   `wood_512x512.png` 与 `wood_512x512_7f3b892f.png`（后缀取套图 id 前 8 位），并在
   `BatchReport.warnings` 记一条 `name-collision`。名字不冲突时输出路径与旧版完全一致，

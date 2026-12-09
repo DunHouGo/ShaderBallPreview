@@ -138,6 +138,82 @@ if(WIN32 AND SBP_ENABLE_D3D12)
     message(STATUS "Direct3D 12 backend: enabled (runtime shader compilation)")
 endif()
 
+# ---------------------------------------------------------------- libwebp encoder
+# Only the lossless encoder is needed for .webp previews. This is the 53-source
+# encoder-only subset of libwebp 1.3.2 described in third_party/libwebp/README.sbp.md.
+# HAVE_CONFIG_H makes libwebp read our minimal src/webp/config.h, which leaves all
+# WEBP_HAVE_* SIMD macros undefined so no *_sse2.c objects are required.
+set(SBP_WEBP_DIR "${PROJECT_SOURCE_DIR}/third_party/libwebp")
+set(SBP_WEBP_SOURCES
+    src/enc/alpha_enc.c
+    src/enc/analysis_enc.c
+    src/enc/backward_references_cost_enc.c
+    src/enc/backward_references_enc.c
+    src/enc/config_enc.c
+    src/enc/cost_enc.c
+    src/enc/filter_enc.c
+    src/enc/frame_enc.c
+    src/enc/histogram_enc.c
+    src/enc/iterator_enc.c
+    src/enc/near_lossless_enc.c
+    src/enc/picture_csp_enc.c
+    src/enc/picture_enc.c
+    src/enc/picture_psnr_enc.c
+    src/enc/picture_rescale_enc.c
+    src/enc/picture_tools_enc.c
+    src/enc/predictor_enc.c
+    src/enc/quant_enc.c
+    src/enc/syntax_enc.c
+    src/enc/token_enc.c
+    src/enc/tree_enc.c
+    src/enc/vp8l_enc.c
+    src/enc/webp_enc.c
+    src/dsp/alpha_processing.c
+    src/dsp/cpu.c
+    src/dsp/dec.c
+    src/dsp/dec_clip_tables.c
+    src/dsp/filters.c
+    src/dsp/lossless.c
+    src/dsp/rescaler.c
+    src/dsp/upsampling.c
+    src/dsp/yuv.c
+    src/dsp/cost.c
+    src/dsp/enc.c
+    src/dsp/lossless_enc.c
+    src/dsp/ssim.c
+    src/utils/bit_reader_utils.c
+    src/utils/color_cache_utils.c
+    src/utils/filters_utils.c
+    src/utils/huffman_utils.c
+    src/utils/quant_levels_dec_utils.c
+    src/utils/rescaler_utils.c
+    src/utils/random_utils.c
+    src/utils/thread_utils.c
+    src/utils/utils.c
+    src/utils/bit_writer_utils.c
+    src/utils/huffman_encode_utils.c
+    src/utils/quant_levels_utils.c
+    sharpyuv/sharpyuv.c
+    sharpyuv/sharpyuv_cpu.c
+    sharpyuv/sharpyuv_csp.c
+    sharpyuv/sharpyuv_dsp.c
+    sharpyuv/sharpyuv_gamma.c
+)
+list(TRANSFORM SBP_WEBP_SOURCES PREPEND "${SBP_WEBP_DIR}/")
+
+add_library(sbp_webp STATIC ${SBP_WEBP_SOURCES})
+target_compile_definitions(sbp_webp PRIVATE HAVE_CONFIG_H)
+target_include_directories(sbp_webp
+    PUBLIC "${SBP_WEBP_DIR}/src"
+    PRIVATE "${SBP_WEBP_DIR}")
+# Vendored C is not held to /W4: it is upstream code, not ours.
+if(MSVC)
+    set_source_files_properties(${SBP_WEBP_SOURCES} PROPERTIES COMPILE_OPTIONS "/w")
+    target_compile_definitions(sbp_webp PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    set_source_files_properties(${SBP_WEBP_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+
 # ---------------------------------------------------------------- core library
 find_package(Threads REQUIRED)
 
@@ -154,6 +230,7 @@ add_library(sbp_core STATIC
     src/render/backend_registry.cpp
     src/render/cpu_backend.cpp
     src/render/image_io.cpp
+    src/render/output_name.cpp
     src/render/settings_io.cpp
     src/render/preset.cpp
     src/render/exr_tiny.cpp
@@ -193,7 +270,7 @@ else()
         PROPERTIES COMPILE_OPTIONS "-w")
 endif()
 
-target_link_libraries(sbp_core PUBLIC Threads::Threads)
+target_link_libraries(sbp_core PUBLIC Threads::Threads PRIVATE sbp_webp)
 
 if(SBP_HAVE_OPENEXR)
     target_link_libraries(sbp_core PRIVATE OpenEXR::OpenEXR)

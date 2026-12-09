@@ -30,6 +30,7 @@
 #include "sbp/core/log.hpp"
 #include "sbp/core/paths.hpp"
 #include "sbp/pbr/serializer.hpp"
+#include "sbp/render/output_name.hpp"
 
 namespace fs = std::filesystem;
 
@@ -37,36 +38,8 @@ namespace sbp {
 
 namespace {
 
-std::string format_name(const std::string& pattern, const MaterialSet& set,
-                        const RenderSettings& settings) {
-    std::string out = pattern;
-    auto replace_all = [&](const std::string& needle, const std::string& value) {
-        std::size_t pos = 0;
-        while ((pos = out.find(needle, pos)) != std::string::npos) {
-            out.replace(pos, needle.size(), value);
-            pos += value.size();
-        }
-    };
-    // The set name is UTF-8 (it may come from a CJK folder) but the result is a
-    // native path handed to std::ofstream, which takes ANSI on Windows.
-    replace_all("{set_name}", set.name.empty() ? "material" : utf8_to_native(set.name));
-    replace_all("{w}", std::to_string(settings.width));
-    replace_all("{h}", std::to_string(settings.height));
-    replace_all("{profile}", set.profile_id.empty() ? "generic" : utf8_to_native(set.profile_id));
-    return out;
-}
-
-std::string extension_for(OutputFormat format) {
-    switch (format) {
-        case OutputFormat::Jpeg: return ".jpg";
-        case OutputFormat::Exr: return ".exr";
-        case OutputFormat::Png: break;
-    }
-    return ".png";
-}
-
 /// Different folders routinely share a display name ("wood", "brick", "concrete"),
-/// so `{set_name}_{w}x{h}.png` silently made later sets overwrite earlier ones.
+/// so `{set_name}_{w}x{h}{ext}` silently made later sets overwrite earlier ones.
 /// Only the colliding names get a suffix, which keeps every non-colliding output
 /// path — and therefore resume behaviour — byte-identical to before.
 std::string disambiguate_name(const std::string& file, const MaterialSet& material,
@@ -88,22 +61,31 @@ std::string disambiguate_name(const std::string& file, const MaterialSet& materi
 }
 
 /// A resumed run must not skip a file that a previous crash left truncated.
-/// Cheap checks only: readable size, plus the PNG signature when applicable.
+/// Cheap checks only: readable size, plus container signatures when applicable.
 bool existing_output_looks_complete(const fs::path& path) {
     std::error_code ec;
     const std::uintmax_t size = fs::file_size(path, ec);
-    if (ec || size < 8) return false;
+    if (ec || size < 12) return false;
 
     std::string ext = path.extension().string();
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    constexpr unsigned char kPngSignature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    constexpr unsigned char kWebpSignature[12] = {'R', 'I', 'F', 'F', 0, 0, 0, 0,
+                                                  'W', 'E', 'B', 'P'};
+    unsigned char header[12] = {};
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
     if (ext == ".png") {
-        constexpr unsigned char kSignature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-        unsigned char header[8] = {};
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return false;
         in.read(reinterpret_cast<char*>(header), 8);
         if (in.gcount() != 8) return false;
-        return std::memcmp(header, kSignature, 8) == 0;
+        return std::memcmp(header, kPngSignature, 8) == 0;
+    }
+    if (ext == ".webp") {
+        in.read(reinterpret_cast<char*>(header), 12);
+        if (in.gcount() != 12) return false;
+        // Bytes 4..7 are the little-endian RIFF payload size and vary.
+        return std::memcmp(header, kWebpSignature, 4) == 0 &&
+               std::memcmp(header + 8, kWebpSignature + 8, 4) == 0;
     }
     return true;
 }
@@ -199,8 +181,18 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
         BatchItemResult& item = report.items[i];
         item.set_id = material.id;
         item.set_name = material.name;
-        std::string file = format_name(spec_.filename_pattern, material, spec_.settings);
-        if (!fs::path(file).has_extension()) file += extension_for(spec_.format);
+        OutputNameFields fields;
+        fields.set_name = material.name;
+        fields.profile_id = material.profile_id;
+        fields.tag = spec_.tag;
+        fields.git_sha = spec_.git_sha;
+        fields.width = spec_.settings.width;
+        fields.height = spec_.settings.height;
+        fields.extension = std::string(output_format_extension(spec_.format));
+        std::string file = format_output_name(spec_.filename_pattern, fields);
+        if (!fs::path(file).has_extension()) {
+            file += fields.extension;
+        }
         if (!used_names.insert(file).second) {
             const std::string unique = disambiguate_name(file, material, i, used_names);
             report.warnings.push_back("name-collision: " + item.set_name + " -> " + unique);

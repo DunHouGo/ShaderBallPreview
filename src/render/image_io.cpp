@@ -24,6 +24,7 @@
 
 #include "sbp/core/log.hpp"
 #include "sbp/render/image_io.hpp"
+#include <webp/encode.h>
 
 namespace sbp {
 
@@ -282,6 +283,36 @@ Result<bool> write_image(const ImageBuffer& image, const std::string& path) {
 #endif
     } else if (ext == ".bmp") {
         ok = stbi_write_bmp(temp_path.c_str(), w, h, 4, image.pixels.data());
+    } else if (ext == ".webp") {
+        // Lossless WebP preserves every RGBA byte and keeps the alpha channel
+        // intact (WebPEncodeLosslessRGBA's exact=0 only rewrites RGB of fully
+        // transparent pixels, which the preview already leaves at 0,0,0).
+        std::uint8_t* encoded = nullptr;
+        const std::size_t encoded_size =
+            WebPEncodeLosslessRGBA(image.pixels.data(), w, h, w * 4, &encoded);
+        if (encoded_size == 0 || encoded == nullptr) {
+            std::error_code remove_ec;
+            std::filesystem::remove(temp_path, remove_ec);
+            return make_error(ErrorCode::IoError, "WebP encode failed", path);
+        }
+        {
+            std::ofstream out(temp_path, std::ios::binary);
+            if (!out) {
+                WebPFree(encoded);
+                std::error_code remove_ec;
+                std::filesystem::remove(temp_path, remove_ec);
+                return make_error(ErrorCode::IoError, "cannot open WebP output for writing", path);
+            }
+            out.write(reinterpret_cast<const char*>(encoded),
+                      static_cast<std::streamsize>(encoded_size));
+            WebPFree(encoded);
+            if (!out) {
+                std::error_code remove_ec;
+                std::filesystem::remove(temp_path, remove_ec);
+                return make_error(ErrorCode::IoError, "WebP write failed", path);
+            }
+        }
+        ok = 1;
     } else {
         return make_error(ErrorCode::Unsupported, "unknown output extension '" + ext + "'", path);
     }

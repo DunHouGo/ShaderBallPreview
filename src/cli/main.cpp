@@ -22,6 +22,7 @@
 #include "nlohmann/json.hpp"
 #include "sbp/api.hpp"
 #include "sbp/render/backend.hpp"
+#include "sbp/render/output_name.hpp"
 #include "sbp/render/preset.hpp"
 
 namespace fs = std::filesystem;
@@ -55,6 +56,12 @@ void print_usage() {
         "\n"
         "OUTPUT\n"
         "  --out <path>        Output file or directory (default: renders/)\n"
+        "  --format <name>     Generated-name container: png|jpg|exr|bmp|webp (default png)\n"
+        "  --filename <pat>    Filename pattern; tokens below (default: see docs)\n"
+        "  --tag <label>       Stamp a free-form label into the generated name\n"
+        "  --git-sha           Also stamp this build's git revision\n"
+        "  --tag-prefix        Put the stamp before the set name (default: after)\n"
+        "  Name tokens: {set_name} {profile} {w} {h} {tag} {git_sha} {stamp} {ext}\n"
         "  --width <px>        Preview width  (default 512)\n"
         "  --height <px>       Preview height (default 512)\n"
         "  --spp <n>           Samples per pixel, 1..64 (default 16)\n"
@@ -106,6 +113,9 @@ struct Args {
     std::string command;
     std::vector<std::string> positional;
     std::string out;
+    std::string format_name;
+    std::string filename_pattern;
+    std::string tag;
     std::string profile;
     std::string backend;
     std::string tonemap;
@@ -144,6 +154,8 @@ struct Args {
     bool stop_on_error = false;
     bool json = false;
     bool quiet = false;
+    bool git_sha = false;
+    bool tag_prefix = false;
     std::vector<std::string> given;   // flags actually present on the command line
 };
 
@@ -162,6 +174,12 @@ bool parse_args(int argc, char** argv, Args& args) {
             std::exit(kExitOk);
         } else if (a == "--out") {
             args.out = next("--out");
+        } else if (a == "--format") {
+            args.format_name = next("--format");
+        } else if (a == "--filename") {
+            args.filename_pattern = next("--filename");
+        } else if (a == "--tag") {
+            args.tag = next("--tag");
         } else if (a == "--profile") {
             args.profile = next("--profile");
         } else if (a == "--backend") {
@@ -238,6 +256,10 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.json = true;
         } else if (a == "--quiet") {
             args.quiet = true;
+        } else if (a == "--git-sha") {
+            args.git_sha = true;
+        } else if (a == "--tag-prefix") {
+            args.tag_prefix = true;
         } else if (!a.empty() && a[0] == '-') {
             std::fprintf(stderr, "error: unknown option '%s'\n", a.c_str());
             return false;
@@ -400,6 +422,67 @@ sbp::RenderSettings render_settings(const Args& args) {
         settings.bg_color[2] = static_cast<float>(rgb & 0xFF) / 255.0f;
     }
     return settings;
+}
+
+/// Resolve --format, build the {tag}/{git_sha} stamp and return the pattern
+/// that generated output names should use. An explicit --filename wins as-is;
+/// an explicit --out with a file extension wins for that one file (callers
+/// handle it separately), so this only governs *generated* names.
+struct OutputNamePlan {
+    sbp::OutputFormat format = sbp::OutputFormat::Png;
+    std::string extension;
+    std::string tag;
+    std::string git_sha;
+    std::string pattern;
+};
+
+/// `base` is the historical default without a stamp: "{set_name}{ext}" for
+/// render, "{set_name}_{w}x{h}{ext}" for batch. When a stamp is requested and
+/// the caller did not pass --filename, inject it next to {set_name}.
+OutputNamePlan output_name_plan(const Args& args, const char* base_pattern) {
+    OutputNamePlan plan;
+    if (!args.format_name.empty() &&
+        !sbp::output_format_from_name(args.format_name, plan.format)) {
+        std::fprintf(stderr,
+                     "warn: --format expects png|jpg|jpeg|exr|bmp|webp, got '%s'\n",
+                     args.format_name.c_str());
+    }
+    plan.extension = std::string(sbp::output_format_extension(plan.format));
+    plan.tag = args.tag;
+    if (args.git_sha) {
+        plan.git_sha = sbp::version_info().git_sha;
+        if (plan.git_sha == "unknown") plan.git_sha.clear();
+    }
+
+    const std::string stamp = sbp::output_stamp(plan.tag, plan.git_sha);
+    if (!args.filename_pattern.empty()) {
+        plan.pattern = args.filename_pattern;
+    } else if (!stamp.empty()) {
+        const std::string injected = args.tag_prefix
+            ? std::string("{stamp}_{set_name}")
+            : std::string("{set_name}_{stamp}");
+        std::string pattern(base_pattern);
+        const std::size_t at = pattern.find("{set_name}");
+        pattern.replace(at, std::string("{set_name}").size(), injected);
+        plan.pattern = pattern;
+    } else {
+        plan.pattern = base_pattern;
+    }
+    return plan;
+}
+
+sbp::OutputNameFields output_name_fields(const sbp::MaterialSet& material,
+                                         const sbp::RenderSettings& settings,
+                                         const OutputNamePlan& plan) {
+    sbp::OutputNameFields fields;
+    fields.set_name = material.name;
+    fields.profile_id = material.profile_id;
+    fields.tag = plan.tag;
+    fields.git_sha = plan.git_sha;
+    fields.width = settings.width;
+    fields.height = settings.height;
+    fields.extension = plan.extension;
+    return fields;
 }
 
 sbp::BackendSelection backend_selection(const Args& args, bool& explicit_backend) {
@@ -574,16 +657,26 @@ int cmd_render(const Args& args) {
     }
 
     sbp::RenderSettings settings = render_settings(args);
+    const OutputNamePlan plan = output_name_plan(args, "{set_name}{ext}");
+    auto generated_name = [&]() {
+        const auto fields = output_name_fields(material, settings, plan);
+        std::string file = sbp::format_output_name(plan.pattern, fields);
+        if (!fs::path(file).has_extension()) file += plan.extension;
+        return file;
+    };
     std::string out_path = args.out;
     if (out_path.empty()) {
         std::error_code ec;
         fs::create_directories("renders", ec);
-        out_path = (fs::path("renders") / (material.name + ".png")).string();
+        out_path = (fs::path("renders") / generated_name()).string();
     } else {
         std::error_code ec;
         if (fs::is_directory(out_path, ec) || out_path.back() == '/') {
-            out_path = (fs::path(out_path) / (material.name + ".png")).string();
+            out_path = (fs::path(out_path) / generated_name()).string();
         }
+        // A bare --out path with no extension gets the plan's default extension
+        // so `sbp render foo --out bar --format webp` writes `bar.webp`.
+        if (!fs::path(out_path).has_extension()) out_path += plan.extension;
     }
 
     sbp::PreviewRequest request;
@@ -644,9 +737,14 @@ int cmd_batch(const Args& args) {
     }
 
     sbp::BatchSpec spec;
+    const OutputNamePlan plan = output_name_plan(args, "{set_name}_{w}x{h}{ext}");
     spec.materials = report.value().sets;
     spec.settings = render_settings(args);
     spec.output_dir = args.out.empty() ? "renders" : args.out;
+    spec.filename_pattern = plan.pattern;
+    spec.format = plan.format;
+    spec.tag = plan.tag;
+    spec.git_sha = plan.git_sha;
     spec.workers = static_cast<std::uint32_t>(std::max(args.workers, 0));
     spec.max_in_flight = static_cast<std::size_t>(std::max(args.max_in_flight, 0));
     spec.skip_existing = !args.no_skip;

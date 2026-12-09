@@ -9,18 +9,22 @@
 #include "sbp/core/result.hpp"
 #include "sbp/pbr/material.hpp"
 #include "sbp/render/backend.hpp"
+#include "sbp/render/output_name.hpp"
 
 namespace sbp {
-
-enum class OutputFormat { Png = 0, Jpeg, Exr };
 
 struct BatchSpec {
     std::vector<MaterialSet> materials;
     RenderSettings settings;
     std::string output_dir;
-    std::string filename_pattern = "{set_name}_{w}x{h}.png";  // tokens: set_name, w, h, role_hash
+    // Tokens: {set_name} {profile} {w} {h} {tag} {git_sha} {stamp} {ext}.
+    // {ext} keeps the default name byte-identical to the historical .png one
+    // while letting --format switch containers without editing the pattern.
+    std::string filename_pattern = "{set_name}_{w}x{h}{ext}";
     OutputFormat format = OutputFormat::Png;
     int jpeg_quality = 92;
+    std::string tag;              // free-form label stamped into generated names
+    std::string git_sha;          // build revision stamped into generated names
     std::uint32_t workers = 0;        // 0 = hardware_concurrency() clamped to 4
     std::size_t max_in_flight = 2;    // backends alive at once (VRAM guard)
     bool skip_existing = true;        // resume-friendly batch runs
