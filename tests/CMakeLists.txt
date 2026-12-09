@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Dependency-free tests: a smoke test for the API surface, an end-to-end
-# pipeline test (profiles -> detection -> sidecar -> render determinism) and a
+# pipeline test (detection -> sidecar -> render determinism) and a
 # GPU parity test (CPU image against the platform GPU backend).
 # A third-party framework (Catch2) is not needed at this stage.
 

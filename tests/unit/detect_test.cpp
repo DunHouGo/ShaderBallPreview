@@ -410,7 +410,7 @@ int main() {
         }
 
         // The same rule applies to trailing tokens (`diff_1k`), which is the
-        // layout the naming profiles emit.
+        // layout the vendor naming conventions use.
         const fs::path tail = root / "res_tail";
         make_dir(tail, {"stone_diff_1k.png", "stone_diff_2k.png", "stone_nor_gl_1k.png",
                         "stone_rough_1k.png"});

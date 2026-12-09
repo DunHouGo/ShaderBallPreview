@@ -23,35 +23,7 @@ Result<DetectReport> detect_folder(const std::string& root, const DetectOptions&
         return make_error(ErrorCode::NotFound, "path does not exist", root);
     }
 
-    auto profiles = builtin_profiles();
-    if (!profiles.ok()) {
-        return make_error(profiles.error().code,
-                          "cannot load naming profiles: " + profiles.error().message,
-                          profiles.error().context);
-    }
-
-    std::vector<NamingProfile> selected = std::move(profiles.value());
-    if (!options.profile_ids.empty()) {
-        std::vector<NamingProfile> filtered;
-        for (auto& profile : selected) {
-            for (const auto& id : options.profile_ids) {
-                if (profile.id == id) {
-                    filtered.push_back(std::move(profile));
-                    break;
-                }
-            }
-        }
-        if (filtered.empty()) {
-            std::string requested;
-            for (const auto& id : options.profile_ids) requested += id + " ";
-            return make_error(ErrorCode::InvalidArgument,
-                              "unknown profile requested: " + requested,
-                              "detect_folder");
-        }
-        selected = std::move(filtered);
-    }
-
-    Detector detector(std::move(selected), options);
+    Detector detector(options);
     return detector.detect_tree(path);
 }
 

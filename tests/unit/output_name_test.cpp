@@ -63,7 +63,7 @@ int main() {
 
     sbp::OutputNameFields fields;
     fields.set_name = "SOIL_06";
-    fields.profile_id = "polyhaven";
+    fields.profile_id = "custom";
     fields.tag = "draft";
     fields.git_sha = "679007c";
     fields.width = 512;
@@ -78,7 +78,7 @@ int main() {
                  "SOIL_06_draft-679007c.webp", "stamp token");
     expect_equal(sbp::format_output_name("{stamp}_{set_name}_{profile}_{tag}_{git_sha}{ext}",
                                          fields),
-                 "draft-679007c_SOIL_06_polyhaven_draft_679007c.webp", "all tokens");
+                 "draft-679007c_SOIL_06_custom_draft_679007c.webp", "all tokens");
 
     // Substituted text is never re-scanned.
     sbp::OutputNameFields tricky = fields;

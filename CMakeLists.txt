@@ -225,7 +225,6 @@ add_library(sbp_core STATIC
     src/pbr/detector.cpp
     src/pbr/material.cpp
     src/pbr/name_match.cpp
-    src/pbr/profile.cpp
     src/pbr/serializer.cpp
     src/render/backend_registry.cpp
     src/render/cpu_backend.cpp
@@ -258,8 +257,7 @@ target_include_directories(sbp_core SYSTEM PRIVATE
 target_compile_definitions(sbp_core
     PUBLIC SBP_GIT_SHA="${SBP_GIT_SHA}"
     PUBLIC SBP_HAVE_TINYEXR=1
-    PRIVATE MINIZ_NO_ARCHIVE_APIS MINIZ_NO_ARCHIVE_WRITING_APIS
-    PRIVATE SBP_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
+    PRIVATE MINIZ_NO_ARCHIVE_APIS MINIZ_NO_ARCHIVE_WRITING_APIS)
 
 # Vendored C sources are not held to our warning policy (miniz in particular).
 if(MSVC)

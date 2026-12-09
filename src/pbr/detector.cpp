@@ -11,7 +11,6 @@
 #include <fstream>
 #include <functional>
 #include <map>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -87,7 +86,6 @@ struct ScannedFile {
     float specificity = 1.0f;
     std::string rule_id;
     std::string evidence;
-    std::string rule_source;      // profile id of the winning fallback rule, if any
     ColorSpace colorspace = ColorSpace::Linear;
     bool had_resolution = false;
     int resolution = 0;                // pixels, from any `_1k` / `_2048` style token
@@ -111,7 +109,6 @@ struct Group {
     std::string display_name;
     std::string source_dir;
     std::vector<ScannedFile> files;
-    std::string profile_id;
 };
 
 /// Primary path: the flat keyword table in `sbp/pbr/name_match.hpp`.
@@ -142,57 +139,6 @@ bool classify_keyword(ScannedFile& file) {
     file.residual_display = residual;
     file.residual_key = normalize_name(residual).text;
     return true;
-}
-
-void trim_separators(std::string& s) {
-    auto is_sep = [](char c) {
-        return c == '_' || c == '-' || c == ' ' || c == '.';
-    };
-    while (!s.empty() && is_sep(s.front())) s.erase(s.begin());
-    while (!s.empty() && is_sep(s.back())) s.pop_back();
-}
-
-/// Fallback: profile rules describe layouts the keyword table cannot (hashed
-/// suffixes, language-specific tokens). Only consulted when no keyword matched.
-bool match_regex(ScannedFile& file, const std::vector<NamingProfile>& profiles) {
-    for (const auto& profile : profiles) {
-        for (const auto& rule : profile.rules) {
-            std::regex re;
-            try {
-                re = std::regex(rule.pattern, std::regex::ECMAScript | std::regex::icase);
-            } catch (const std::regex_error&) {
-                continue;
-            }
-            std::smatch found;
-            if (!std::regex_search(file.stem, found, re)) continue;
-
-            file.role = rule.role;
-            file.packed = rule.packed_channels.empty()
-                              ? std::vector<PackedChannel>{}
-                              : parse_packed_channels(rule.packed_channels);
-            file.specificity = 0.85f;
-            file.confidence = rule.weight * 0.85f;
-            file.colorspace = rule.colorspace;
-            file.rule_id = rule.id;
-            file.evidence = "regex:" + rule.id;
-            file.rule_source = profile.id;
-            file.format = format_priority(fs::path(file.filename).extension().string());
-
-            // Drop the matched text from the stem so the residual still names the
-            // material rather than the whole file.
-            std::string residual = file.stem;
-            const std::string matched_text = found.str();
-            if (const std::size_t at = residual.find(matched_text); at != std::string::npos) {
-                residual.erase(at, matched_text.size());
-            }
-            trim_separators(residual);
-            if (residual.empty()) residual = file.stem;
-            file.residual_display = residual;
-            file.residual_key = normalize_name(residual).text;
-            return true;
-        }
-    }
-    return false;
 }
 
 /// True when `needle` occurs in `lower_name` as a whole token: `_demo_`,
@@ -298,7 +244,7 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
     set.name = group.display_name.empty() ? fs::path(group.source_dir).filename().string()
                                           : group.display_name;
     set.source_dir = group.source_dir;
-    set.profile_id = group.profile_id;
+    set.profile_id = "generic";
 
     if (options.max_files_per_set > 0 && group.files.size() > options.max_files_per_set) {
         set.warnings.push_back("set-too-many-files: " +
@@ -476,34 +422,11 @@ std::string make_set_id(const std::string& source_dir, const std::string& name) 
     return buffer;
 }
 
-/// Factual attribution: which fallback rule file contributed, if any.
-///
-/// Earlier revisions *guessed a vendor* from layout hints (`T_` prefix -> fab,
-/// a resolution token -> polyhaven, dashes -> polygon, PascalCase -> gsg) and let
-/// that guess gate matching. Cosmetic conventions are not provenance, and the
-/// guess made one naming style look "supported" while silently dropping others.
-/// The keyword table is vendor-neutral, so nothing is inferred any more: this is
-/// either the id of the profile whose rule actually matched, "mixed", or
-/// "generic" when the keyword table did all the work.
-std::string detect_rule_source(const std::vector<ScannedFile>& files) {
-    std::string source;
-    for (const auto& file : files) {
-        if (file.rule_source.empty()) continue;
-        if (source.empty()) {
-            source = file.rule_source;
-        } else if (source != file.rule_source) {
-            return "mixed";
-        }
-    }
-    return source.empty() ? "generic" : source;
-}
-
 }  // namespace
 
 // --------------------------------------------------------------------------- Detector
 
-Detector::Detector(std::vector<NamingProfile> profiles, DetectOptions options)
-    : profiles_(std::move(profiles)), options_(options) {}
+Detector::Detector(DetectOptions options) : options_(options) {}
 
 Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
     ScopedTimer timer;
@@ -604,9 +527,9 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
         file.colorspace = ColorSpace::Linear;
         file.format = format_priority(path.extension().string());
 
-        // Keyword table first (vendor-neutral); profile rules only as a fallback
-        // for layouts the table cannot describe.
-        if (!classify_keyword(file) && !match_regex(file, profiles_)) {
+        // One vendor-neutral keyword table decides every role; there is no
+        // per-vendor fallback that could quietly disagree with it.
+        if (!classify_keyword(file)) {
             file.role = TextureRole::Unknown;
             file.residual_display = file.stem;
             file.residual_key = normalize_name(file.stem).text;
@@ -624,9 +547,8 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
         group.files.push_back(std::move(file));
     }
 
-    // Attach profile attribution per group, then materialise sets.
+    // Materialise sets.
     for (auto& [key, group] : groups) {
-        group.profile_id = detect_rule_source(group.files);
         // A group where every file failed role classification is not a material
         // set; report it as such instead of letting it fall through to the
         // low-confidence rejection (which used to hide whole non-latin folders).

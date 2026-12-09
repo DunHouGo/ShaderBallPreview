@@ -60,7 +60,6 @@ sbp version               版本与构建信息
 
 | 选项 | 说明 |
 |------|------|
-| `--profile <id>` | 只用指定的**回退**规则集（`generic` / `gsg` / `polyhaven` / `fab` / `polygon`）；关键字表始终生效，不需要它 |
 | `--max-depth <n>` | 递归深度，`0..64`（默认 3；`0` = 只扫根目录） |
 | `--refresh` | 忽略已有侧车，强制重新识别并覆盖 |
 | `--no-cache` | 不读也不写侧车（纯内存识别，适合校验规则） |
@@ -74,7 +73,7 @@ sbp version               版本与构建信息
    `--json` 的 `stats.directories_depth_limited` 是计数。
 2. 归一化名字（分隔符、大小写、`1k`/`2048px` 分辨率 token、UDIM、`T`/`map`/`gl` 等噪声 token 全部抹平）
    后查**厂商无关的关键字表**：整 token 边界匹配，多命中时"靠后的赢、同样靠后取更长"，单字母代码
-   `n/r/m/h/bc` 只在名字尾部出现时生效。关键字表未命中时才走 `profiles/*.json` 的正则回退。
+   `n/r/m/h/bc` 只在名字尾部出现时生效。识别只有这一层，不按厂商切换规则。
 3. 以"去掉地图标记后的残干"聚类成套；同一角色多文件时按 `分辨率 → 专用图优先于打包图 →
    容器格式（EXR > TIFF > PNG > TGA > JPG）→ 置信度 → 路径` 选出主贴图，打包图（ARM/ORM/RMA）
    按通道展开。聚类键含父目录，**不同子目录的同名套图各自成一套**。
@@ -118,7 +117,7 @@ sbp version               版本与构建信息
 | token | 含义 |
 |-------|------|
 | `{set_name}` | 材质套名（CJK 目录名会转成平台原生编码） |
-| `{profile}` | 命名规则 profile id，如 `polyhaven` |
+| `{profile}` | 历史 token，现恒为 `generic`（保留以兼容旧模板） |
 | `{w}` / `{h}` | 渲染宽 / 高 |
 | `{tag}` | `--tag` 的标签，未指定则为空 |
 | `{git_sha}` | `--git-sha` 时的构建短 SHA，否则为空 |
@@ -134,9 +133,9 @@ sbp render examples/plank_flooring_04 --tag before --git-sha --format png
 # 同一个材质，提交后跑一遍，输出为 WebP 无损
 sbp render examples/plank_flooring_04 --tag after --git-sha --format webp
 
-# 完全自定义：前缀式、含尺寸与 profile
+# 完全自定义：前缀式、含尺寸
 sbp render examples/plank_flooring_04 \
-    --filename '{stamp}_{set_name}_{w}x{h}_{profile}{ext}' \
+    --filename '{stamp}_{set_name}_{w}x{h}{ext}' \
     --tag review --git-sha --format jpg
 ```
 

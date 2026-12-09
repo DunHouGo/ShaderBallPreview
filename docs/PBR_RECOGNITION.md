@@ -1,7 +1,7 @@
 # PBR 命名规范与识别算法
 
-> 适用范围：`profiles/*.json` 的编写者、`pbr.detect` 的实现者、素材库维护者。  
-> 相关契约：`include/sbp/pbr/{material,profile,detector}.hpp`。
+> 适用范围：`pbr.detect` 的实现者、关键字表维护者、素材库维护者。  
+> 相关契约：`include/sbp/pbr/{material,detector}.hpp`。
 
 ---
 
@@ -153,18 +153,13 @@ brick_wall_02-ao-2K.jpg
   │
   ├─ L0 前置过滤：扩展名白名单 + 魔数校验 + 隐藏文件排除 + 体积下限(>1 KB)
   │
-  ├─ L1 关键字层（主路径，纯字符串，无 I/O）
+  ├─ L1 关键字层（唯一匹配层，纯字符串，无 I/O）
   │    1. 归一化：抹平分隔符/大小写，逐字符记录归一化下标（origin[]）
   │    2. 扫整张表，按"靠后的赢 / 同位置取长"选最佳关键字
   │    3. 产出 role、打包通道、精度、法线约定、分辨率、UDIM、容器格式优先级
   │    4. 用 origin[] 还原残干（保留原大小写），丢弃命中词/分辨率/UDIM/噪声词
   │
-  ├─ L2 规则层（仅 L1 未命中时）
-  │    1. 按 profile.rules 优先级降序跑预编译正则（锚定，icase）
-  │    2. 命中产出 role 与打包通道，evidence 记 `regex:<rule id>`，
-  │       rule_source 记 profile id（侧车 `profile` 字段的唯一来源）
-  │
-  └─ L3 集合层
+  └─ L2 集合层
        1. 用"残干"聚类成套
        2. 套内按 分辨率 → 专用图优先 → 容器格式 → 精度 → 路径 选出主贴图
        3. 冲突消解与置信度合成
@@ -211,8 +206,7 @@ warn: resolution-variant: BaseColor uses plank_4k_basecolor.png (4096px); altern
 单条绑定：
 
 ```
-conf = specificity                    // 关键字层：来自表内精度（1.0 / 0.95 / 0.78 / 0.75）
-conf = rule.weight * 0.85             // 规则层：回退命中一律打折
+conf = specificity                    // 来自表内精度（1.0 / 0.95 / 0.78 / 0.75）
 ```
 
 集合置信度：
@@ -266,7 +260,11 @@ set_conf  = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
 
 ## 7. 评测语料与指标
 
-### 7.1 语料构成（200 套，`tests/data/annotations.json`）
+### 7.1 语料构成（规划目标：200 套，尚未入库）
+
+> 下表是评测语料的**设计构成**，`tests/data/annotations.json` 与评测脚本目前**不在仓库内**；
+> 已入库的回归入口只有 `tests/unit/match_test.cpp`（关键字表逐项）与
+> `tests/unit/detect_test.cpp`（真实目录端到端）。
 
 | 类别 | 套数 | 说明 |
 |------|------|------|
@@ -284,7 +282,6 @@ set_conf  = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
 
 ```json
 { "set": "polyhaven/rock_boulder_02",
-  "profile": "generic",              // 关键字表命中，无需任何回退规则
   "expected": { "BaseColor": "textures/rock_boulder_02_diff_4k.jpg",
                 "Roughness": "textures/rock_boulder_02_arm_4k.jpg#G",
                 "Metallic":  "textures/rock_boulder_02_arm_4k.jpg#B",
@@ -302,7 +299,7 @@ set_conf  = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
 
 ### 7.3 回归方式
 
-- `tools/eval_detection.py` 跑全量语料，输出混淆矩阵与逐套 diff。
+- 评测脚本尚未入库；当前回归等同的就是 `ctest`（`sbp_match` + `sbp_detect`）。
 - CI 在 PR 上跑 `--subset quick`（40 套，<2 s），夜间跑全量。
 - 任一指标较基线下降 > 1 个百分点即失败，并要求在 PR 描述中给出原因。
 
@@ -316,24 +313,19 @@ set_conf  = (Σ w_i * c_i / Σ w_i) * (0.6 + 0.4 * coverage)
 - 渲染器按 `maps` 顺序回退：角色主图不可读时改用打包图通道（如 `arm.G`），法线缺失时以置换图做凹凸推导，并在 `RenderStats.warnings` 中给出原因；
 - 侧车保留原始绑定与 `colorspace`，接入 EXR 读取器后无需重新识别即可直接使用。
 
-## 8. profile JSON 字段规范（回退规则）
+## 8. 一个厂商无关的关键字表
 
-> 只有在关键字表描述不了的布局下才需要写规则文件。`layout_hint`、`profile_bonus`、
-> `map_tokens`、`aliases` 属于历史字段，仍被解析但**不参与匹配**：布局暗示不是血统，
-> 早先让它们决定"这条规则能不能生效"正是误判的根源。
+早期版本按厂商拆成 5 个 profile JSON（`generic` / `gsg` / `polyhaven` / `fab` / `polygon`），
+只有关键字表未命中时才会跑对应文件里的正则规则。实测这 5 个文件里的 57 条规则**全部不可达**：
+它们想表达的写法（`basecolor`、`norgl`、`cavity`、`arm`、`rma`、`spec`…）早已在关键字表内，
+识别结果与 `--profile` 取什么值完全无关，而缺文件却会让 `sbp detect` 直接失败（exit=2）。
 
-| 字段 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `schema_version` | int | 是 | 当前为 1 |
-| `id` | string | 是 | 唯一标识，`--profile` 取值 |
-| `display_name` | string | 是 | 人类可读名 |
-| `priority` | int | 是 | 多 profile 同分时的仲裁顺序 |
-| `layout_hint` | string | 否 | 布局描述，命中时加 `profile_bonus` |
-| `separator` | string | 否 | 参与切分的分隔符集合 |
-| `profile_bonus` | float | 否 | 0–0.10，布局命中加分 |
-| `split_packed_maps` | bool | 否 | 是否展开打包图 |
-| `map_tokens` | string[] | 否 | 套名推导时剥离的 token |
-| `rules[]` | object[] | 是 | `id/role/pattern/priority/weight/colorspace/anchors_stem/channel_mask/packed_channels/note` |
-| `aliases` | string[] | 否 | 额外自由 token，用于 L1 模糊匹配 |
+因此 profile 层已整体移除：
 
-校验规则：`rules[].pattern` 必须能被 ECMAScript 正则编译且以 `$` 结尾（`anchors_stem=true`）；`role` 必须是规范角色枚举值；同一 profile 内 `id` 唯一。`Detector` 构造时统一校验，失败返回 `ParseError` 并指明规则 id。
+- 匹配只有一层——`src/pbr/name_match.cpp` 里的关键字表，厂商无关，命中即 `keyword:<token>`；
+- `DetectOptions` 不再有 `profile_ids`，CLI 不再有 `--profile`；
+- 侧车的 `profile` 字段与命名规则里的 `{profile}` token 保留，恒为 `"generic"`（schema_version 不变）。
+
+**新增写法怎么做**：往关键字表里加 token 即可，不改 C++ 结构、不加数据文件。
+加一条 token 时按"靠后的赢 / 同位置取长"的规则挑词，并同步补 `tests/unit/match_test.cpp` 用例。
+若某种布局确实描述不了，再考虑引入新机制，而不是恢复按厂商分文件。

@@ -9,7 +9,7 @@
 namespace sbp {
 
 /// Canonical texture roles. Internal naming is role-based; vendor dialects are
-/// mapped onto these values by the naming profile rules (see profiles/*.json).
+/// mapped onto these values by the single vendor-neutral keyword table.
 enum class TextureRole : std::uint8_t {
     Unknown = 0,
     BaseColor,

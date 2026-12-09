@@ -312,8 +312,8 @@ sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
 匹配规则：整 token 边界（`wood_diffuse` 命中、`wood_diffraction` 不命中）；多关键字同时命中时
 "靠后的赢、同样靠后取更长"（`coat_roughness` 归 clearcoat 粗糙度而不是普通粗糙度）；
 单字母代码 `n/r/m/h/bc` 只在名字尾部出现时才算数（`T_Rock_Moss_N_4K` 是法线）。
-`profiles/*.json` 仍然保留，但只作为**回退**：关键字表无法描述的特殊布局才用它，
-`profile` 字段因此只报告"哪个回退规则命中"，`generic` 表示关键字表独立完成，不再指厂商。
+识别只有关键字表一层，不按厂商切换规则；侧车的 `profile` 字段恒为 `generic`，仅为兼容旧消费者保留。
+
 
 分辨率 token（`1k/2k/4k/…`、`512…8192`、`1024px`）可以出现在文件名任意位置——`brick_2k_basecolor`
 与 `brick_4k_basecolor` 会归到**同一套**（`brick`），不再按分辨率裂成两套。
@@ -338,10 +338,9 @@ src/
   cli/             命令行入口
   gui/             图形编辑器（Dear ImGui + Metal，独立目标 sbp-gui，仅 macOS）
   core/            Result/日志/版本
-  pbr/             识别（厂商无关关键字表）、回退规则编译、侧车读写
+  pbr/             识别（厂商无关关键字表）、侧车读写
   render/          CPU / Metal / Direct3D 12 后端、环境贴图、EXR/TIFF 解码、设置 JSON
   batch/           批量引擎
-profiles/          回退规则（JSON，仅关键字表未覆盖的布局才需要）
 shaders/metal/     MSL 内核（构建期嵌入，运行时编译）
 shaders/hlsl/      HLSL 计算内核（同一套参数块的 D3D12 实现）
 third_party/       stb、nlohmann/json、tinyexr、miniz、Dear ImGui（均无运行时依赖）

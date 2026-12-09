@@ -100,7 +100,6 @@ void print_usage() {
         "  --fov <deg>           Vertical field of view             (default 32)\n"
         "\n"
         "DETECTION / BACKEND\n"
-        "  --profile <id>      Restrict the fallback rules to one file (generic|gsg|polyhaven|fab|polygon)\n"
         "  --max-depth <n>     Directory recursion depth, 0..64 (default: 3)\n"
         "  --refresh           Ignore cached .pbr.json and re-detect\n"
         "  --no-cache          Do not read or write sidecars\n"
@@ -116,7 +115,6 @@ struct Args {
     std::string format_name;
     std::string filename_pattern;
     std::string tag;
-    std::string profile;
     std::string backend;
     std::string tonemap;
     std::string bg;
@@ -180,8 +178,6 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.filename_pattern = next("--filename");
         } else if (a == "--tag") {
             args.tag = next("--tag");
-        } else if (a == "--profile") {
-            args.profile = next("--profile");
         } else if (a == "--backend") {
             args.backend = next("--backend");
         } else if (a == "--tonemap") {
@@ -293,7 +289,6 @@ bool parse_hex_linear(const std::string& text, float out[3]) {
 
 sbp::DetectOptions detect_options(const Args& args) {
     sbp::DetectOptions options;
-    if (!args.profile.empty()) options.profile_ids = {args.profile};
     options.max_depth = args.max_depth;
     if (args.refresh) options.cache = sbp::CachePolicy::Refresh;
     if (args.no_cache) options.cache = sbp::CachePolicy::Disabled;
@@ -521,7 +516,7 @@ json set_to_json(const sbp::MaterialSet& set) {
 }
 
 void print_set(const sbp::MaterialSet& set, bool quiet) {
-    std::printf("%s  [%s]  conf=%.2f  %s\n", set.name.c_str(), set.profile_id.c_str(),
+    std::printf("%s  conf=%.2f  %s\n", set.name.c_str(),
                 static_cast<double>(set.confidence), sbp::to_string(set.model));
     if (quiet) return;
     for (const auto& binding : set.maps) {

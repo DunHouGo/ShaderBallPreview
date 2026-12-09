@@ -7,7 +7,6 @@
 
 #include "sbp/core/result.hpp"
 #include "sbp/pbr/material.hpp"
-#include "sbp/pbr/profile.hpp"
 
 namespace sbp {
 
@@ -19,7 +18,6 @@ enum class CachePolicy {
 };
 
 struct DetectOptions {
-    std::vector<std::string> profile_ids;       // empty = all builtin profiles
     std::vector<std::string> extensions = {".png", ".jpg", ".jpeg", ".tga", ".tif",
                                            ".tiff", ".exr", ".hdr", ".ktx2"};
     int max_depth = 3;                          // directory recursion depth (0 = root only)
@@ -36,7 +34,6 @@ struct DetectStats {
     std::size_t sets_found = 0;
     std::size_t sidecar_hits = 0;
     std::size_t sidecar_misses = 0;
-    std::size_t rule_evaluations = 0;
     std::size_t directories_depth_limited = 0;  // dirs skipped because of max_depth
     double elapsed_ms = 0.0;
 };
@@ -47,12 +44,13 @@ struct DetectReport {
     std::vector<std::string> warnings;
 };
 
-/// Stateless, thread-safe detector. All mutable state lives in the profile set
-/// passed at construction, so one instance can serve the CLI, the Python wheel
-/// and the MCP server concurrently.
+/// Stateless, thread-safe detector driven by one vendor-neutral keyword table
+/// (`sbp/pbr/name_match.hpp`), so one instance can serve the CLI, the Python
+/// wheel and the MCP server concurrently. Names are matched on their own
+/// merits: no per-vendor profile decides *whether* a token may match.
 class Detector {
 public:
-    explicit Detector(std::vector<NamingProfile> profiles, DetectOptions options = {});
+    explicit Detector(DetectOptions options = {});
 
     /// Scan a directory tree and return deduplicated material sets, sorted by name.
     [[nodiscard]] Result<DetectReport> detect_tree(const std::filesystem::path& root) const;
@@ -66,10 +64,8 @@ public:
                                                     const std::string& texture_path) const;
 
     [[nodiscard]] const DetectOptions& options() const noexcept { return options_; }
-    [[nodiscard]] const std::vector<NamingProfile>& profiles() const noexcept { return profiles_; }
 
 private:
-    std::vector<NamingProfile> profiles_;
     DetectOptions options_;
 };
 

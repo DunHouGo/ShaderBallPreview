@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// End-to-end pipeline test: profiles -> detection -> sidecar roundtrip ->
+// End-to-end pipeline test: detection -> sidecar roundtrip ->
 // CPU render determinism. Uses the checked-in example set, so it also guards
 // the real-world Poly Haven naming path.
 
@@ -89,12 +89,6 @@ double psnr_rgba8(const std::vector<std::uint8_t>& pixels, const sbp::Texture2D&
 }  // namespace
 
 int main() {
-    // ---- profiles
-    auto profiles = sbp::builtin_profiles();
-    check(profiles.ok(), "builtin profiles load");
-    if (!profiles.ok()) return 1;
-    check(profiles.value().size() >= 5, "at least five profiles are available");
-
     // ---- detection on the example set (no cache writes: keeps the tree clean)
     sbp::DetectOptions options;
     options.cache = sbp::CachePolicy::Disabled;

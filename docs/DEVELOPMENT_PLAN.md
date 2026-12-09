@@ -37,8 +37,8 @@
 
 ### 1.3.1 设计原则
 
-1. **识别是数据，不是代码。** 主路径是一张厂商无关的关键字表（`src/pbr/name_match.cpp`）；
-   关键字表也覆盖不了的奇特布局，再加 `profiles/*.json` 回退规则，同样不改 C++。
+1. **识别是数据，不是代码。** 只有一张厂商无关的关键字表（`src/pbr/name_match.cpp`），
+   新写法加 token 即可，不改 C++；不按厂商切换规则文件。
 2. **缓存必须自证新鲜。** 侧车文件内嵌贴图指纹（size + mtime + hash64），过期即重识别。
 3. **三条入口共享一份语义。** CLI、Python、MCP 全部走 `include/sbp/api.hpp`，禁止平行实现。
 4. **GPU 是快路径，不是唯一路径。** CPU 后端必须能出图，否则 CI 与服务器场景失效。
@@ -72,7 +72,7 @@
 | glslang / shaderc | 编译期把 GLSL 编成 SPIR-V | 构建期，产物内嵌 | M2 |
 | stb_image / stb_image_write | PNG/JPG 编解码 | 单头文件 | M1 |
 | tinyexr + miniz | EXR 读写（NONE/RLE/ZIP/ZIPS/PIZ/PXR24）与 Deflate | 单头文件 | M2（已完成） |
-| nlohmann/json | 侧车与 profile 解析 | 单头文件 | M1 |
+| nlohmann/json | 侧车与设置解析 | 单头文件 | M1 |
 | pybind11 | Python 绑定 | 构建期 | M4 |
 | Google Benchmark | 微基准 | 仅 bench 目标 | M5 |
 | Catch2 | 单元测试 | 仅 tests 目标 | M1 |
@@ -91,7 +91,7 @@ ShaderBallPreview/
 ├── include/sbp/                # 唯一公共头文件树（对外 ABI）
 │   ├── api.hpp                 # 公共门面：detect_folder / render_preview / run_batch
 │   ├── core/{result,log}.hpp   # Result<T>、日志门面、ScopedTimer
-│   ├── pbr/{material,profile,detector,serializer}.hpp
+│   ├── pbr/{material,detector,serializer}.hpp
 │   ├── render/backend.hpp      # IRenderBackend / RenderSettings / ImageBuffer
 │   └── batch/batch.hpp         # BatchSpec / BatchEngine / BatchReport
 ├── src/
@@ -104,7 +104,6 @@ ShaderBallPreview/
 │   └── mcp/                    # stdio JSON-RPC MCP 服务器
 ├── shaders/glsl/               # pbr.vert/frag、prefilter.comp、tonemap.frag
 ├── bindings/python/            # pybind11 模块 + pyproject.toml + pytest
-├── profiles/                   # 回退规则（JSON，仅在关键字表未覆盖时才需要）
 ├── assets/envmaps/             # 内置中性影棚 HDRI（约 1 MB，KTX2 压缩）
 ├── tests/{unit,integration,data}   # 单测、端到端、标注语料
 ├── bench/{micro,e2e,baseline}  # 微基准、端到端脚本、性能基线 JSON
@@ -116,7 +115,7 @@ ShaderBallPreview/
 
 - `include/sbp` 下任何头文件被外部直接 include 后必须能编译（无隐藏私有依赖）。
 - `src/<module>` 与 `include/sbp/<module>` 一一对应，禁止跨模块直接访问私有实现。
-- 数据文件（profiles、envmaps）随二进制安装，路径通过 `SBP_DATA_DIR` 运行时注入，不写死绝对路径。
+- 数据文件（envmaps）随二进制安装，路径通过 `SBP_DATA_DIR` 运行时注入，不写死绝对路径。
 
 ---
 
@@ -128,7 +127,6 @@ ShaderBallPreview/
 |------|------|---------|---------|
 | `core` | 错误模型、日志、计时、线程池、文件扫描 | `Result<T>`、`Error`、`ScopedTimer` | 不感知 PBR 语义 |
 | `pbr.model` | 规范角色枚举、材质模型、色彩空间 | `TextureRole`、`MaterialSet`、`MapBinding` | 不读文件 |
-| `pbr.profile` | 回退规则描述：规则表与打包通道 | `NamingProfile`、`RoleRule` | 不扫描目录 |
 | `pbr.detect` | 文件名切分、规则求值、集合聚类、置信度 | `Detector`、`DetectReport` | 不做图像解码 |
 | `pbr.serialize` | `.pbr.json` 读写、指纹、版本兼容 | `write_sidecar`、`read_sidecar` | 不推断角色 |
 | `render.backend` | 后端抽象、设备选择、降级 | `IRenderBackend`、`BackendSelection` | 不含业务规则 |
@@ -157,7 +155,6 @@ ShaderBallPreview/
                   v                |
               pbr.serialize    core (result, log, fs, thread)
                   |
-              pbr.profile
                   |
               pbr.model
 ```
@@ -323,7 +320,7 @@ sbp.write_config(cfg, "libs/rock_boulder_02.pbr.json")
 |------|------|------|
 | `sbp_version` | — | `{version, git_sha, build_type, backends[]}` |
 | `sbp_list_backends` | — | `{backends:[{name, is_gpu, device}]}` |
-| `sbp_detect_materials` | `{path, profiles? (仅回退规则), refresh?, max_depth?}` | `{sets:[...], stats:{files, sets, sidecar_hits, elapsed_ms}}` |
+| `sbp_detect_materials` | `{path, refresh?, max_depth?}` | `{sets:[...], stats:{files, sets, sidecar_hits, elapsed_ms}}` |
 | `sbp_read_pbr_config` | `{path}` | `{material_set}` |
 | `sbp_write_pbr_config` | `{path, material_set}` | `{ok, path}` |
 | `sbp_render_preview` | `{path \| set_id, out, width?, height?, spp?, backend?}` | `{out, stats:{backend, gpu_ms, samples}}` |
