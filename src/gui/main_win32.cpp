@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -28,6 +29,7 @@
 #include <optional>
 #include <queue>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -43,10 +45,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 #include "theme.hpp"
 
 #include <sbp/api.hpp>
+#include <sbp/batch/batch.hpp>
 #include <sbp/core/log.hpp>
+#include <sbp/core/paths.hpp>
 #include <sbp/pbr/detector.hpp>
 #include <sbp/pbr/material.hpp>
 #include <sbp/render/backend.hpp>
+#include <sbp/render/output_name.hpp>
 #include <sbp/render/preset.hpp>
 #include <sbp/render/settings_io.hpp>
 
@@ -75,8 +80,20 @@ static std::string g_initial_library;
 static std::string g_initial_backend;
 static std::string g_initial_settings;
 static std::string g_initial_preset;
+// Test hook: run the drop / "open image" path at startup, so the batch and
+// set-selection behaviour can be captured without a human drag.
+static std::string g_open_path;
+// Test hook: run the batch section at startup and quit when it finishes, so the
+// threaded path can be exercised without clicking.
+static std::string g_batch_all_dir;
+static bool g_batch_exit_when_done = false;
 
 const char* L(const char* chinese, const char* english) { return g_cjk ? chinese : english; }
+
+// The app speaks UTF-8 (see sbp/core/paths.hpp). std::filesystem::path's narrow
+// constructor decodes in the ANSI code page instead, which turns a CJK folder
+// into "???" and makes every exists() below return false.
+static fs::path fs_path(const std::string& utf8) { return sbp::path_from_utf8(utf8); }
 
 static float srgb_to_linear(float c) {
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
@@ -460,6 +477,40 @@ struct AppState {
     std::string render_error;
     std::string export_message;
 
+    // Batch render: every detected set in the library, one output each. The
+    // engine already owns the worker pool (sbp::run_batch); the editor only
+    // supplies the spec and mirrors progress.
+    char batch_dir[1024] = {};
+    int batch_format_index = 0;
+    std::atomic<bool> batch_running{false};
+    std::atomic<bool> batch_cancel{false};
+    std::atomic<std::size_t> batch_done{0};
+    std::size_t batch_total = 0;
+    std::mutex batch_mutex;
+    std::string batch_message;
+    std::thread batch_thread;
+    // Naming and placement are edited here and shared by the batch run and the
+    // single-set export, so "what a batch would write" is always visible.
+    char batch_pattern[128] = "{set_name}_preview{ext}";
+    int batch_location_index = 0;  // 0 = one output folder, 1 = beside each set
+
+    // Library scan: a few thousand sets take seconds, and the detector reports
+    // every candidate file, so the walk runs on a worker and the bar tracks it.
+    std::atomic<bool> scan_running{false};
+    std::atomic<bool> scan_cancel{false};
+    std::atomic<std::size_t> scan_files_seen{0};
+    std::mutex scan_mutex;
+    sbp::DetectReport scan_result;      // published by the worker, taken by the UI
+    bool scan_result_ready = false;
+    std::string scan_note;              // sidecar count / failure text
+    std::string scan_focus_file;        // texture that was opened, if any
+    std::string scan_path;              // folder the worker is walking
+    std::thread scan_thread;
+    // Sniffing never writes: a sidecar is only worth stating once the user has
+    // confirmed the sets are grouped correctly.
+    bool scan_write_sidecars = false;
+    char set_filter[96] = {};
+
     std::uint64_t next_job_id = 1;
     bool dirty = true;
     bool force_render = false;
@@ -498,24 +549,24 @@ static std::string executable_directory() {
     const DWORD n = GetModuleFileNameW(nullptr, buffer, 2048);
     if (n == 0 || n >= 2048) return {};
     fs::path p(buffer);
-    return p.parent_path().string();
+    return sbp::path_utf8(p.parent_path());
 }
 
 static std::string resolve_default_library() {
-    const fs::path exe = executable_directory();
+    const fs::path exe = fs_path(executable_directory());
     if (exe.empty()) return {};
     const fs::path candidate = exe / "examples" / "plank_flooring_04";
     std::error_code ec;
-    if (fs::exists(candidate, ec)) return candidate.string();
+    if (fs::exists(candidate, ec)) return sbp::path_utf8(candidate);
     return {};
 }
 
 static std::string envmap_directory() {
-    const fs::path exe = executable_directory();
+    const fs::path exe = fs_path(executable_directory());
     if (exe.empty()) return {};
     const fs::path candidate = exe / "assets" / "envmaps";
     std::error_code ec;
-    if (fs::exists(candidate, ec)) return candidate.string();
+    if (fs::exists(candidate, ec)) return sbp::path_utf8(candidate);
     return {};
 }
 
@@ -524,13 +575,13 @@ static void collect_envmaps(AppState& state) {
     state.envmap_files.clear();
     if (state.envmap_directory.empty()) return;
     std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(state.envmap_directory, ec)) {
+    for (const auto& entry : fs::directory_iterator(fs_path(state.envmap_directory), ec)) {
         if (!entry.is_regular_file(ec)) continue;
-        std::string lower = entry.path().extension().string();
+        std::string lower = sbp::path_utf8(entry.path().extension());
         std::transform(lower.begin(), lower.end(), lower.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (lower == ".hdr" || lower == ".exr") {
-            state.envmap_files.push_back(entry.path().string());
+            state.envmap_files.push_back(sbp::path_utf8(entry.path()));
         }
     }
     std::sort(state.envmap_files.begin(), state.envmap_files.end());
@@ -629,7 +680,7 @@ static const char* scope_label(sbp::PresetScope scope) {
 
 static bool same_file(const std::string& a, const std::string& b) {
     if (a.empty() || b.empty()) return false;
-    return fs::path(a).lexically_normal() == fs::path(b).lexically_normal();
+    return fs_path(a).lexically_normal() == fs_path(b).lexically_normal();
 }
 
 static void refresh_presets(AppState& state) {
@@ -672,9 +723,9 @@ static void refresh_presets(AppState& state) {
 }
 
 static std::string folder_preset_file(const std::string& directory) {
-    const fs::path candidate = fs::path(directory) / "preset.json";
+    const fs::path candidate = fs_path(directory) / "preset.json";
     std::error_code ec;
-    if (fs::exists(candidate, ec)) return candidate.string();
+    if (fs::exists(candidate, ec)) return sbp::path_utf8(candidate);
     return {};
 }
 
@@ -683,8 +734,8 @@ static std::string resolve_environment_path(AppState& state, const std::string& 
     std::error_code ec;
     for (const auto& candidate : {state.material.source_dir + "/",
                                   state.material.source_dir + "/textures/"}) {
-        const std::string full = candidate + fs::path(preset_path).filename().string();
-        if (fs::exists(full, ec)) return full;
+        const std::string full = candidate + sbp::path_utf8(fs_path(preset_path).filename());
+        if (fs::exists(fs_path(full), ec)) return full;
     }
     return {};
 }
@@ -739,9 +790,114 @@ static void select_set(AppState& state, int index) {
     refresh_presets(state);
 }
 
-static void scan_library(AppState& state) {
-    std::string path = state.path_buffer;
-    if (path.empty()) path = state.library_path;
+// Index of the set whose maps contain `file`, or -1. Matching the stored map
+// path (not the file name) is what makes "open this texture" land on the right
+// set when one folder holds several.
+static int set_containing_file(const std::vector<sbp::MaterialSet>& sets,
+                               const std::string& file) {
+    std::error_code ec;
+    fs::path target = fs::weakly_canonical(fs_path(file), ec);
+    if (ec) target = fs_path(file);
+    int best = -1;
+    std::size_t best_hits = 0;
+    for (int i = 0; i < static_cast<int>(sets.size()); ++i) {
+        std::size_t hits = 0;
+        for (const auto& map : sets[static_cast<std::size_t>(i)].maps) {
+            std::error_code map_ec;
+            fs::path candidate = fs::weakly_canonical(fs_path(map.path), map_ec);
+            if (map_ec) candidate = fs_path(map.path);
+            if (candidate == target) ++hits;
+        }
+        if (hits > best_hits) {
+            best_hits = hits;
+            best = i;
+        }
+    }
+    return best;
+}
+
+// Applies a finished scan to the UI. Kept separate from the walk so the worker
+// thread never touches ImGui or the selection state.
+static void apply_scan_result(AppState& state, sbp::DetectReport report, const std::string& note) {
+    if (report.sets.empty()) {
+        state.sets.clear();
+        state.set_index = -1;
+        state.has_material = false;
+        state.scan_status =
+            note.empty() ? std::string(L("没有识别到材质套图", "No material sets detected")) : note;
+        return;
+    }
+
+    state.sets = std::move(report.sets);
+    char buffer[192];
+    std::snprintf(buffer, sizeof(buffer), "%zu %s (%.0f ms, %zu %s)", state.sets.size(),
+                  L("套", "set(s)"), report.stats.elapsed_ms, report.stats.files_scanned,
+                  L("个文件", "files"));
+    state.scan_status = buffer;
+    if (!note.empty()) state.scan_status += std::string(L("；", "; ")) + note;
+
+    state.library_path = state.scan_path;
+    std::snprintf(state.path_buffer, sizeof(state.path_buffer), "%s", state.scan_path.c_str());
+    if (state.batch_dir[0] == '\0') {
+        std::snprintf(state.batch_dir, sizeof(state.batch_dir), "%s", state.scan_path.c_str());
+    }
+
+    // A texture opened directly selects the set that owns it; otherwise keep the
+    // current selection when it still exists.
+    int chosen = -1;
+    if (!state.scan_focus_file.empty()) {
+        chosen = set_containing_file(state.sets, state.scan_focus_file);
+        if (chosen < 0) {
+            state.scan_status +=
+                std::string(L("；未找到包含该图片的套图", "; no set contains that image"));
+        }
+    }
+    if (chosen < 0) chosen = state.set_index;
+    if (chosen < 0 || chosen >= static_cast<int>(state.sets.size())) chosen = 0;
+    select_set(state, chosen);
+
+    if (state.preset_auto_folder) {
+        const std::string candidate = folder_preset_file(state.scan_path);
+        if (!candidate.empty()) {
+            apply_preset_file(state, candidate);
+            state.preset_status = std::string(L("已识别同目录预设: ", "Folder preset applied: ")) +
+                                  sbp::path_utf8(fs_path(candidate).filename());
+        }
+    }
+}
+
+// Hands a finished scan back to the UI thread. Called once per frame so the
+// worker's result is picked up on the next frame after it stops.
+static void reap_scan(AppState& state) {
+    if (state.scan_running.load(std::memory_order_relaxed)) return;
+    if (!state.scan_thread.joinable()) return;
+    state.scan_thread.join();
+
+    sbp::DetectReport result;
+    std::string note;
+    bool ready = false;
+    {
+        std::lock_guard<std::mutex> lock(state.scan_mutex);
+        result = std::move(state.scan_result);
+        note = state.scan_note;
+        ready = state.scan_result_ready;
+        state.scan_result = {};
+        state.scan_result_ready = false;
+        state.scan_note.clear();
+    }
+    if (!ready) {
+        if (!note.empty()) state.scan_status = note;
+        return;
+    }
+    apply_scan_result(state, std::move(result), note);
+}
+
+// `focus_file` is set when the user opened a texture rather than a folder: the
+// containing folder is scanned, then the set that owns that texture is selected.
+// The walk itself happens on a worker thread — a library of a few thousand sets
+// takes seconds, and doing that inline froze the window.
+static void start_scan(AppState& state, const std::string& path, const std::string* focus_file) {
+    if (state.scan_running.load(std::memory_order_relaxed)) return;
     state.scan_status.clear();
     if (path.empty()) {
         state.scan_status = L("请先填写目录", "Folder is empty");
@@ -749,50 +905,93 @@ static void scan_library(AppState& state) {
     }
 
     std::error_code ec;
-    if (!fs::exists(path, ec)) {
+    if (!fs::exists(fs_path(path), ec)) {
         state.scan_status = L("目录不存在: ", "Folder not found: ") + path;
         return;
     }
 
-    const auto t0 = std::chrono::steady_clock::now();
-    auto report = sbp::detect_folder(path);
-    const auto elapsed = std::chrono::duration<double, std::milli>(
-                             std::chrono::steady_clock::now() - t0)
-                             .count();
-
-    if (!report.ok()) {
-        state.scan_status =
-            std::string(L("识别失败: ", "Detection failed: ")) + report.error().message;
-        return;
-    }
-    if (report.value().sets.empty()) {
-        state.scan_status = L("没有识别到材质套图", "No material sets detected");
-        return;
+    if (state.scan_thread.joinable()) state.scan_thread.join();  // reap a finished one
+    state.scan_cancel.store(false, std::memory_order_relaxed);
+    state.scan_files_seen.store(0, std::memory_order_relaxed);
+    state.scan_path = path;
+    state.scan_focus_file = focus_file ? *focus_file : std::string();
+    {
+        std::lock_guard<std::mutex> lock(state.scan_mutex);
+        state.scan_result = {};
+        state.scan_result_ready = false;
+        state.scan_note.clear();
     }
 
-    state.sets = std::move(report.value().sets);
-    char buffer[128];
-    std::snprintf(buffer, sizeof(buffer), "%zu %s (%.0f ms)", state.sets.size(),
-                  L("套", "set(s)"), report.value().stats.elapsed_ms);
-    state.scan_status = buffer;
+    const bool write_sidecars = state.scan_write_sidecars;
+    state.scan_running.store(true, std::memory_order_relaxed);
+    state.scan_thread = std::thread([&state, path, write_sidecars]() {
+        sbp::DetectOptions options;
+        // Sniffing must leave the library untouched: reading a stale sidecar would
+        // hide a grouping the user is about to correct, and writing one would
+        // state a result before it has been confirmed.
+        options.cache = sbp::CachePolicy::Disabled;
+        options.on_file = [&state](std::size_t seen) {
+            state.scan_files_seen.store(seen, std::memory_order_relaxed);
+        };
+        options.should_stop = [&state]() {
+            return state.scan_cancel.load(std::memory_order_relaxed);
+        };
 
-    int chosen = state.set_index;
-    if (chosen < 0 || chosen >= static_cast<int>(state.sets.size())) chosen = 0;
-    if (!state.sets.empty()) {
-        select_set(state, chosen);
-    }
-
-    if (state.preset_auto_folder) {
-        const std::string candidate = folder_preset_file(path);
-        if (!candidate.empty()) {
-            apply_preset_file(state, candidate);
-            state.preset_status = std::string(L("已识别同目录预设: ", "Folder preset applied: ")) +
-                                  fs::path(candidate).filename().string();
+        auto report = sbp::detect_folder(path, options);
+        sbp::DetectReport result;
+        std::string note;
+        bool ready = false;
+        if (!report.ok()) {
+            if (report.error().code == sbp::ErrorCode::Cancelled) {
+                char buffer[128];
+                std::snprintf(buffer, sizeof(buffer), L("已取消（扫描了 %zu 个文件）",
+                                                       "Cancelled after %zu file(s)"),
+                              state.scan_files_seen.load(std::memory_order_relaxed));
+                note = buffer;
+            } else {
+                note = std::string(L("识别失败: ", "Detection failed: ")) +
+                       report.error().message;
+            }
+        } else {
+            result = std::move(report.value());
+            ready = true;
+            if (write_sidecars && !result.sets.empty()) {
+                std::size_t written = 0;
+                for (const auto& set : result.sets) {
+                    if (state.scan_cancel.load(std::memory_order_relaxed)) break;
+                    if (sbp::write_sidecar(set).ok()) ++written;
+                }
+                char buffer[96];
+                std::snprintf(buffer, sizeof(buffer), L("已写入 %zu 个 sidecar",
+                                                        "wrote %zu sidecar(s)"),
+                              written);
+                note = buffer;
+            }
         }
-    }
+        {
+            std::lock_guard<std::mutex> lock(state.scan_mutex);
+            state.scan_result = std::move(result);
+            state.scan_result_ready = ready;
+            state.scan_note = std::move(note);
+        }
+        state.scan_running.store(false, std::memory_order_relaxed);
+    });
+}
+
+// Scan whatever the folder box currently holds (boot, 扫描 button).
+static void scan_library(AppState& state) {
+    std::string path = state.path_buffer;
+    if (path.empty()) path = state.library_path;
+    start_scan(state, path, nullptr);
 }
 
 static void submit_render(AppState& state, bool draft, std::string export_path = {}) {
+    // The batch pool saturates the CPU; queueing interactive jobs on top would
+    // only starve the preview.
+    if (state.batch_running.load(std::memory_order_relaxed)) {
+        state.export_message = L("批量渲染进行中", "Batch render in progress");
+        return;
+    }
     if (!state.has_material) return;
 
     RenderJob job;
@@ -987,6 +1186,63 @@ static std::string pick_save_path(const std::string& suggested_name) {
     return {};
 }
 
+static std::string pick_image() {
+    IFileDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&dialog)))) {
+        return {};
+    }
+    const COMDLG_FILTERSPEC filters[] = {
+        {L"贴图 / Textures", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.exr;*.tif;*.tiff;*.webp"},
+        {L"所有文件 / All files", L"*.*"},
+    };
+    dialog->SetFileTypes(2, filters);
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
+    if (dialog->Show(nullptr) == S_OK) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dialog->GetResult(&item))) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                char narrow[2048];
+                WideCharToMultiByte(CP_UTF8, 0, path, -1, narrow, 2048, nullptr, nullptr);
+                CoTaskMemFree(path);
+                dialog->Release();
+                return narrow;
+            }
+            item->Release();
+        }
+    }
+    dialog->Release();
+    return {};
+}
+
+// Drop / "open with" entry point: a folder is scanned, a texture opens the set
+// that owns it inside its own folder.
+static void open_path(AppState& state, const std::string& path) {
+    std::error_code ec;
+    // A bad --open value must not take the viewer down; report it in the status
+    // line instead. (Opening a folder or texture re-runs detection, which can
+    // fail on the file system itself.)
+    try {
+        if (fs::is_directory(fs_path(path), ec)) {
+            start_scan(state, path, nullptr);
+            return;
+        }
+        if (fs::is_regular_file(fs_path(path), ec)) {
+            std::string folder = sbp::path_utf8(fs_path(path).parent_path());
+            if (folder.empty()) folder = path;
+            start_scan(state, folder, &path);
+            return;
+        }
+        state.scan_status = std::string(L("无法识别的路径: ", "Unsupported path: ")) + path;
+    } catch (const std::exception& e) {
+        if (g_trace) std::fprintf(stderr, "[open] threw: %s\n", e.what());
+        state.scan_status = std::string(L("打开失败: ", "Open failed: ")) + e.what();
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Slider with input (from main.mm L813-859)
 // ---------------------------------------------------------------------------
@@ -1035,12 +1291,238 @@ static bool section_header(const char* label, bool open_by_default = false) {
     return ImGui::TreeNodeEx(label, flags | ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_NoAutoOpenOnLog);
 }
 
+// ---------------------------------------------------------------------------
+// Batch render section: every detected set in the library, one output each
+// ---------------------------------------------------------------------------
+
+struct BatchFormatChoice {
+    const char* label;
+    sbp::OutputFormat format;
+};
+
+static const BatchFormatChoice kBatchFormats[] = {
+    {"PNG", sbp::OutputFormat::Png},
+    {"JPEG", sbp::OutputFormat::Jpeg},
+    {"WebP", sbp::OutputFormat::Webp},
+    {"EXR", sbp::OutputFormat::Exr},
+};
+static constexpr int kBatchFormatCount =
+    static_cast<int>(sizeof(kBatchFormats) / sizeof(kBatchFormats[0]));
+
+// Joins the batch thread once it has finished; called from the section and at
+// shutdown so a half-run batch never outlives the window.
+static void reap_batch(AppState& state) {
+    if (state.batch_running.load(std::memory_order_relaxed)) return;
+    if (state.batch_thread.joinable()) state.batch_thread.join();
+}
+
+static void set_batch_message(AppState& state, std::string message) {
+    std::lock_guard<std::mutex> lock(state.batch_mutex);
+    state.batch_message = std::move(message);
+}
+
+// Where a batch run — and the single-set export — would write this set. One
+// helper keeps the previewed name and the written name from drifting apart.
+static std::string planned_output_path(const AppState& state, const sbp::MaterialSet& material) {
+    sbp::OutputNameFields fields;
+    fields.set_name = material.name;
+    fields.profile_id = material.profile_id;
+    fields.width = state.settings.width;
+    fields.height = state.settings.height;
+    fields.extension =
+        std::string(sbp::output_format_extension(kBatchFormats[state.batch_format_index].format));
+    std::string file = sbp::format_output_name(state.batch_pattern, fields);
+    if (!sbp::path_from_utf8(file).has_extension()) file += fields.extension;
+
+    const bool beside = state.batch_location_index == 1;
+    fs::path dir;
+    if (beside && !material.source_dir.empty()) {
+        dir = fs_path(material.source_dir);
+    } else if (state.batch_dir[0] != '\0') {
+        dir = fs_path(state.batch_dir);
+    } else {
+        dir = fs_path(state.library_path);
+    }
+    if (dir.empty()) return {};
+    return sbp::path_utf8(dir / sbp::path_from_utf8(file));
+}
+
+static void start_batch(AppState& state) {
+    if (state.batch_running.load(std::memory_order_relaxed)) return;
+    if (state.sets.empty()) {
+        set_batch_message(state, L("没有识别到套图", "No sets detected"));
+        return;
+    }
+    reap_batch(state);
+
+    const bool beside = state.batch_location_index == 1;
+    std::string output_dir = state.batch_dir;
+    if (output_dir.empty()) output_dir = state.library_path;
+    if (!beside && output_dir.empty()) {
+        set_batch_message(state, L("请先选择输出目录", "Choose an output folder first"));
+        return;
+    }
+
+    sbp::BatchSpec spec;
+    spec.materials = state.sets;
+    spec.settings = state.settings;
+    spec.output_dir = output_dir;
+    spec.output_beside_material = beside;
+    spec.filename_pattern = state.batch_pattern;
+    spec.format = kBatchFormats[state.batch_format_index].format;
+    spec.skip_existing = true;
+    spec.continue_on_error = true;
+    spec.backend.preference = {state.backends[state.backend_index]};
+    spec.should_stop = [&state] { return state.batch_cancel.load(std::memory_order_relaxed); };
+
+    state.batch_cancel.store(false);
+    state.batch_total = spec.materials.size();
+    state.batch_done.store(0);
+    set_batch_message(state, L("批量渲染中…", "Rendering…"));
+    state.batch_running.store(true);
+
+    const std::string target = beside ? std::string(L("各套图目录", "each set folder")) : output_dir;
+    state.batch_thread = std::thread([&state, spec, target]() {
+        auto report = sbp::run_batch(
+            spec, [&state](std::size_t done, std::size_t, const sbp::BatchItemResult&) {
+                state.batch_done.store(done, std::memory_order_relaxed);
+            });
+        std::string message;
+        char buffer[192];
+        if (!report.ok()) {
+            message = std::string(L("批量失败: ", "Batch failed: ")) + report.error().message;
+        } else {
+            const auto& r = report.value();
+            std::snprintf(buffer, sizeof(buffer),
+                          L("%zu 成功 / %zu 跳过 / %zu 失败", "%zu ok / %zu skipped / %zu failed"),
+                          r.succeeded, r.skipped, r.failed);
+            message = std::string(buffer);
+            if (r.cancelled > 0) {
+                std::snprintf(buffer, sizeof(buffer), L("（其中 %zu 未开始）", " (%zu not started)"),
+                              r.cancelled);
+                message += buffer;
+            }
+            message += " -> ";
+            message += target;
+        }
+        {
+            std::lock_guard<std::mutex> lock(state.batch_mutex);
+            state.batch_message = std::move(message);
+        }
+        state.batch_running.store(false, std::memory_order_relaxed);
+    });
+}
+
+static void draw_batch_section(AppState& state) {
+    if (!section_header(L("批量渲染", "Batch render"))) return;
+    reap_batch(state);
+
+    const bool running = state.batch_running.load(std::memory_order_relaxed);
+
+    // Placement first: it decides whether the folder picker below even matters.
+    ImGui::SetNextItemWidth(120.0f);
+    const char* locations[2] = {L("集中目录", "One folder"), L("每套同目录", "Beside each set")};
+    ImGui::Combo(L("输出位置", "Location"), &state.batch_location_index, locations, 2);
+
+    if (state.batch_location_index == 0) {
+        if (ImGui::Button(L("选择输出目录…", "Output folder…"))) {
+            const std::string picked = pick_folder();
+            if (!picked.empty()) {
+                std::snprintf(state.batch_dir, sizeof(state.batch_dir), "%s", picked.c_str());
+            }
+        }
+        if (state.batch_dir[0] != '\0') {
+            ImGui::TextWrapped("%s", state.batch_dir);
+        } else {
+            ImGui::TextDisabled("%s", L("先选择输出目录", "Pick an output folder first"));
+        }
+    } else {
+        ImGui::TextDisabled("%s", L("预览写在每套图自己的目录（.pbr.json 旁）",
+                                    "Each preview lands next to its own .pbr.json"));
+    }
+
+    ImGui::SetNextItemWidth(96.0f);
+    const char* labels[kBatchFormatCount];
+    for (int i = 0; i < kBatchFormatCount; ++i) labels[i] = kBatchFormats[i].label;
+    ImGui::Combo(L("格式", "Format"), &state.batch_format_index, labels, kBatchFormatCount);
+
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputTextWithHint(L("##pattern", ""),
+                             L("命名：{set_name}_preview{ext}", "Name: {set_name}_preview{ext}"),
+                             state.batch_pattern, sizeof(state.batch_pattern));
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s",
+                          L("可用：{set_name} {profile} {w} {h} {tag} {git_sha} {stamp} {ext}",
+                            "Tokens: {set_name} {profile} {w} {h} {tag} {git_sha} {stamp} {ext}"));
+    }
+    if (state.has_material) {
+        const std::string planned = planned_output_path(state, state.material);
+        if (!planned.empty()) {
+            ImGui::TextDisabled("%s", sbp::path_utf8(fs_path(planned).filename()).c_str());
+        }
+    }
+
+    ImGui::BeginDisabled(running || state.sets.empty());
+    char all_label[64];
+    std::snprintf(all_label, sizeof(all_label), L("渲染全部 %zu 套", "Render all %zu sets"),
+                  state.sets.size());
+    if (ImGui::Button(all_label)) start_batch(state);
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(running || !state.has_material);
+    if (ImGui::Button(L("导出当前套", "Export this set"))) {
+        const std::string planned = planned_output_path(state, state.material);
+        if (planned.empty()) {
+            state.export_message = L("请先设置输出位置", "Set an output location first");
+        } else {
+            submit_render(state, false, planned);
+        }
+    }
+    ImGui::EndDisabled();
+
+    if (running) {
+        ImGui::SameLine();
+        if (ImGui::Button(L("取消", "Cancel"))) {
+            state.batch_cancel.store(true, std::memory_order_relaxed);
+        }
+        const std::size_t done = state.batch_done.load(std::memory_order_relaxed);
+        const std::size_t total = state.batch_total ? state.batch_total : 1;
+        char overlay[64];
+        std::snprintf(overlay, sizeof(overlay), "%zu / %zu", done, state.batch_total);
+        const float fraction = static_cast<float>(done) / static_cast<float>(total);
+        ImGui::ProgressBar(std::min(fraction, 1.0f), ImVec2(-1.0f, 4.0f), overlay);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(state.batch_mutex);
+        if (!state.batch_message.empty()) {
+            ImGui::TextWrapped("%s", state.batch_message.c_str());
+        }
+    }
+}
+
+static bool contains_ci(const std::string& haystack, const char* needle) {
+    if (needle == nullptr || needle[0] == '\0') return true;
+    const std::string_view hay(haystack);
+    const std::string_view want(needle);
+    return std::search(hay.begin(), hay.end(), want.begin(), want.end(), [](char a, char b) {
+               return std::tolower(static_cast<unsigned char>(a)) ==
+                      std::tolower(static_cast<unsigned char>(b));
+           }) != hay.end();
+}
+
 static void draw_material_section(AppState& state) {
     if (!section_header(L("材质套图", "Material set"), true)) return;
+    const bool scanning = state.scan_running.load(std::memory_order_relaxed);
+
     ImGui::InputTextWithHint(L("##path", ""), L("材质目录", "Material directory"),
                              state.path_buffer, sizeof(state.path_buffer));
+    ImGui::BeginDisabled(scanning);
     if (ImGui::Button(L("扫描", "Scan"))) scan_library(state);
+    ImGui::EndDisabled();
     ImGui::SameLine();
+    ImGui::BeginDisabled(scanning);
     if (ImGui::Button(L("选择目录…", "Choose folder…"))) {
         const std::string picked = pick_folder();
         if (!picked.empty()) {
@@ -1048,16 +1530,65 @@ static void draw_material_section(AppState& state) {
             scan_library(state);
         }
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::TextUnformatted(state.scan_status.c_str());
+    // Opening one texture scans its folder and selects the set that owns it, so
+    // the maps of a PBR bundle are found without browsing the folder by hand.
+    ImGui::BeginDisabled(scanning);
+    if (ImGui::Button(L("选择图片…", "Open image…"))) {
+        const std::string picked = pick_image();
+        if (!picked.empty()) open_path(state, picked);
+    }
+    ImGui::EndDisabled();
+
+    if (scanning) {
+        ImGui::SameLine();
+        if (ImGui::Button(L("取消扫描", "Cancel scan"))) {
+            state.scan_cancel.store(true, std::memory_order_relaxed);
+        }
+        const std::size_t seen = state.scan_files_seen.load(std::memory_order_relaxed);
+        char overlay[64];
+        std::snprintf(overlay, sizeof(overlay), L("已扫描 %zu 个文件", "%zu file(s) scanned"), seen);
+        // No fraction: the walk cannot know the total before it finishes.
+        ImGui::ProgressBar(0.0f, ImVec2(-1.0f, 4.0f), overlay);
+    } else if (!state.scan_status.empty()) {
+        ImGui::TextUnformatted(state.scan_status.c_str());
+    }
+
+    // Sidecars are what make a later scan instant and a CLI run reproducible, so
+    // they stay behind an explicit opt-in: writing them for a wrong grouping is
+    // worse than having none.
+    ImGui::Checkbox(L("扫描后写入 .pbr.json", "Write .pbr.json after scanning"),
+                    &state.scan_write_sidecars);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", L("确认套图分组正确后再勾选，写入会覆盖同名侧车",
+                                  "Enable once the grouping looks right; existing sidecars are "
+                                  "overwritten"));
+    }
 
     if (!state.sets.empty()) {
         ImGui::Separator();
-        ImGui::TextUnformatted(L("选择材质集", "Select set"));
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint(L("##filter", ""), L("筛选：名称或目录", "Filter: name or folder"),
+                                 state.set_filter, sizeof(state.set_filter));
+        int shown = 0;
         for (int i = 0; i < static_cast<int>(state.sets.size()); ++i) {
-            const bool selected = (i == state.set_index);
-            const char* label = state.sets[static_cast<std::size_t>(i)].id.c_str();
-            if (ImGui::Selectable(label, selected)) select_set(state, i);
+            const auto& set = state.sets[static_cast<std::size_t>(i)];
+            if (!contains_ci(set.name, state.set_filter) &&
+                !contains_ci(set.source_dir, state.set_filter)) {
+                continue;
+            }
+            ++shown;
+            // Same-named sets exist (wood, wood_2 …), so the row id is the index.
+            ImGui::PushID(i);
+            if (ImGui::Selectable(set.name.c_str(), i == state.set_index)) select_set(state, i);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", set.source_dir.c_str());
+            ImGui::PopID();
+        }
+        if (shown == 0) {
+            ImGui::TextDisabled("%s", L("没有匹配的套图", "No set matches the filter"));
+        } else if (state.set_filter[0] != '\0') {
+            ImGui::TextDisabled(L("%d / %zu 套", "%d of %zu set(s)"), shown, state.sets.size());
         }
     }
     if (!state.map_summary.empty()) {
@@ -1111,10 +1642,10 @@ static void draw_environment_section(AppState& state) {
     ImGui::TextUnformatted(L("环境贴图", "Env map"));
     const std::string current = light.envmap_path.empty()
                                     ? std::string(L("(无)", "(none)"))
-                                    : fs::path(light.envmap_path).filename().string();
+                                    : sbp::path_utf8(fs_path(light.envmap_path).filename());
     if (ImGui::BeginCombo("##envmap", current.c_str())) {
         for (const std::string& file : state.envmap_files) {
-            const std::string name = fs::path(file).filename().string();
+            const std::string name = sbp::path_utf8(fs_path(file).filename());
             if (ImGui::Selectable(name.c_str(), same_file(file, light.envmap_path))) {
                 light.envmap_path = file;
             }
@@ -1335,15 +1866,15 @@ static void draw_preset_section(AppState& state) {
             document.description = state.preset_description;
             document.settings = state.settings;
 
-            const fs::path save_path = fs::path(state.presets_directory) / (stem + ".json");
-            auto saved = sbp::save_preset_file(document, save_path.string());
+            const fs::path save_path = fs_path(state.presets_directory) / (stem + ".json");
+            auto saved = sbp::save_preset_file(document, sbp::path_utf8(save_path));
             state.preset_confirm_overwrite = false;
             state.preset_pending_name.clear();
             if (saved.ok()) {
-                state.preset_loaded_path = save_path.string();
+                state.preset_loaded_path = sbp::path_utf8(save_path);
                 state.preset_snapshot = state.settings;
                 state.preset_refresh_pending = true;
-                state.preset_status = std::string(L("已保存: ", "Saved: ")) + save_path.string();
+                state.preset_status = std::string(L("已保存: ", "Saved: ")) + sbp::path_utf8(save_path);
             } else {
                 state.preset_status = saved.error().message;
             }
@@ -1408,6 +1939,7 @@ static void draw_controls(AppState& state) {
     draw_material_response_section(state);
     draw_preset_section(state);
     draw_output_section(state);
+    draw_batch_section(state);
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::TextWrapped("%s", L("拖动滑杆显示 512px 草稿，松手 0.14s 后渲染全质量",
@@ -1652,6 +2184,9 @@ static void draw_help(AppState& state) {
 // path) and is what the preset layer uses for its dirty test.
 static void draw_app(AppState& state) {
     sync_theme();
+    // A finished scan is applied here, once per frame, before anything reads
+    // state.sets, so the worker thread never touches the UI state directly.
+    reap_scan(state);
     // The Win32 shell has exactly one window, so the ImGui root fills the client
     // area instead of floating at a fixed 1680x950 (that left a clipped window
     // and a dead strip on smaller framebuffers).
@@ -1713,7 +2248,7 @@ static void init_app(AppState& state) {
 
     {
         std::error_code ec;
-        if (!fs::exists(state.library_path, ec)) {
+        if (!fs::exists(fs_path(state.library_path), ec)) {
             const std::string bundled = resolve_default_library();
             if (!bundled.empty()) {
                 state.library_path = bundled;
@@ -1743,7 +2278,7 @@ static void init_app(AppState& state) {
     refresh_presets(state);
     {
         std::error_code ec;
-        if (fs::exists(state.path_buffer, ec)) scan_library(state);
+        if (fs::exists(fs_path(state.path_buffer), ec)) scan_library(state);
     }
     // First set becomes the initial preview so the window is never empty and
     // --capture has something to read back without a click.
@@ -2102,9 +2637,36 @@ static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
                 g_pending_height = HIWORD(lparam);
             }
             return 0;
-        case WM_DESTROY:
+        case WM_DROPFILES: {
+            HDROP drop = reinterpret_cast<HDROP>(wparam);
+            const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+            // The first usable entry wins: a dropped texture opens the set that
+            // owns it, a dropped folder is scanned. A multi-selection is not
+            // merged, because the sidebar shows exactly one library at a time.
+            for (UINT i = 0; i < count; ++i) {
+                wchar_t wide[2048];
+                if (DragQueryFileW(drop, i, wide, static_cast<UINT>(sizeof(wide) / sizeof(wide[0]))) == 0) {
+                    continue;
+                }
+                char narrow[2048];
+                WideCharToMultiByte(CP_UTF8, 0, wide, -1, narrow, sizeof(narrow), nullptr, nullptr);
+                open_path(app(), narrow);
+                break;
+            }
+            DragFinish(drop);
+            return 0;
+        }
+        case WM_DESTROY: {
+            // Stop a batch and a scan before the worker pools die with the
+            // process; a scan in flight would otherwise touch freed state.
+            AppState& state = app();
+            state.batch_cancel.store(true, std::memory_order_relaxed);
+            state.scan_cancel.store(true, std::memory_order_relaxed);
+            if (state.batch_thread.joinable()) state.batch_thread.join();
+            if (state.scan_thread.joinable()) state.scan_thread.join();
             PostQuitMessage(0);
             return 0;
+        }
     }
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
@@ -2130,6 +2692,10 @@ static void parse_cli(int argc, char** argv) {
             g_exit_after = std::atof(argv[++i]);
         } else if (arg == "--trace") {
             g_trace = true;
+        } else if (arg == "--open" && i + 1 < argc) {
+            g_open_path = argv[++i];
+        } else if (arg == "--batch-all" && i + 1 < argc) {
+            g_batch_all_dir = argv[++i];
         } else if (arg == "--library" && i + 1 < argc) {
             g_initial_library = argv[++i];
             std::snprintf(app().path_buffer, sizeof(app().path_buffer), "%s",
@@ -2215,9 +2781,23 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE, LPSTR, int) {
     sync_theme();
     load_fonts();
     init_app(app());
+    // --open runs the same folder-scan-and-focus path as a dropped texture or
+    // the 选择图片 dialog.
+    if (!g_open_path.empty()) {
+        if (g_trace) std::fprintf(stderr, "[cli] open=%s\n", g_open_path.c_str());
+        open_path(app(), g_open_path);
+    }
+    if (!g_batch_all_dir.empty()) {
+        std::snprintf(app().batch_dir, sizeof(app().batch_dir), "%s", g_batch_all_dir.c_str());
+        start_batch(app());
+        g_batch_exit_when_done = true;
+    }
 
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
+    // Textures and folders can be dropped on the window; WM_DROPFILES routes
+    // them through open_path().
+    DragAcceptFiles(hwnd, TRUE);
 
     bool done = false;
     int rendered_frames = 0;
@@ -2244,6 +2824,16 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE, LPSTR, int) {
         ImGui::NewFrame();
 
         AppState& state = app();
+        if (g_batch_exit_when_done && !state.batch_running.load(std::memory_order_relaxed)) {
+            {
+                std::lock_guard<std::mutex> lock(state.batch_mutex);
+                if (!state.batch_message.empty()) {
+                    std::fprintf(stderr, "[batch] %s\n", state.batch_message.c_str());
+                }
+            }
+            done = true;
+            break;
+        }
         process_frames(state);
         schedule_renders(state);
         draw_app(state);

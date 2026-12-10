@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,12 @@ struct DetectOptions {
     bool split_packed_maps = true;              // expand ORM/ARM into roles
     bool ignore_hidden = true;
     std::size_t max_files_per_set = 64;         // soft limit: flags, never truncates
+    /// Called once per candidate file with the running count, so a UI can show a
+    /// progress bar over a scan that takes seconds on a large library.
+    std::function<void(std::size_t files_seen)> on_file;
+    /// Polled after every file; returning true abandons the walk with
+    /// ErrorCode::Cancelled instead of finishing a scan the user gave up on.
+    std::function<bool()> should_stop;
 };
 
 struct DetectStats {

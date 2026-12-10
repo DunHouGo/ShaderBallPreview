@@ -10,6 +10,7 @@
 #include "nlohmann/json.hpp"
 #include "sbp/api.hpp"
 #include "sbp/core/log.hpp"
+#include "sbp/core/paths.hpp"
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -54,10 +55,10 @@ std::uint64_t fnv1a(const std::uint8_t* data, std::size_t size, std::uint64_t se
 Result<std::uint64_t> file_fingerprint(const fs::path& path) {
     std::error_code ec;
     const auto size = fs::file_size(path, ec);
-    if (ec) return make_error(ErrorCode::NotFound, "cannot stat file", path.string());
+    if (ec) return make_error(ErrorCode::NotFound, "cannot stat file", path_utf8(path));
 
     std::ifstream in(path, std::ios::binary);
-    if (!in) return make_error(ErrorCode::IoError, "cannot open file", path.string());
+    if (!in) return make_error(ErrorCode::IoError, "cannot open file", path_utf8(path));
 
     // Sample up to three 64 KiB blocks: head, middle, tail. Enough to detect edits
     // without reading multi-megabyte textures on every batch run.
@@ -107,11 +108,11 @@ json set_to_json(const MaterialSet& set, const SerializeOptions& options) {
     // which keeps the committed sidecar portable across machines.
     std::string source_dir = set.source_dir;
     std::error_code dir_ec;
-    const fs::path parent = fs::path(set.sidecar_path).parent_path();
+    const fs::path parent = path_from_utf8(set.sidecar_path).parent_path();
     if (!parent.empty() && !set.source_dir.empty()) {
         const auto canon_parent = fs::weakly_canonical(parent, dir_ec);
         std::error_code ec2;
-        const auto canon_source = fs::weakly_canonical(fs::path(set.source_dir), ec2);
+        const auto canon_source = fs::weakly_canonical(path_from_utf8(set.source_dir), ec2);
         if (!dir_ec && !ec2 && canon_parent == canon_source) source_dir = ".";
     }
 
@@ -173,18 +174,21 @@ Result<bool> write_sidecar_to(const MaterialSet& set, const fs::path& path,
                               const SerializeOptions& options) {
     MaterialSet copy = set;
     if (copy.detected_at_epoch == 0) copy.detected_at_epoch = now_epoch();
-    copy.sidecar_path = path.string();
+    copy.sidecar_path = path_utf8(path);
 
     // Refresh fingerprints for every referenced texture.
     if (options.write_fingerprints) {
         copy.fingerprints.clear();
         for (const auto& binding : copy.maps) {
-            fs::path absolute = binding.path;
-            if (absolute.is_relative()) absolute = fs::path(copy.source_dir) / binding.path;
+            fs::path absolute = path_from_utf8(binding.path);
+            if (absolute.is_relative()) {
+                absolute = path_from_utf8(copy.source_dir) / path_from_utf8(binding.path);
+            }
             std::error_code ec;
             if (!fs::exists(absolute, ec)) continue;
-            const std::string relative =
-                binding.relative_path.empty() ? absolute.filename().string() : binding.relative_path;
+            const std::string relative = binding.relative_path.empty()
+                                             ? path_utf8(absolute.filename())
+                                             : binding.relative_path;
             // Packed maps share one file: record each texture once.
             bool already = false;
             for (const auto& existing : copy.fingerprints) {
@@ -208,16 +212,16 @@ Result<bool> write_sidecar_to(const MaterialSet& set, const fs::path& path,
         if (!out) {
             return make_error(ErrorCode::IoError,
                               std::string("cannot open for write (errno ") + std::to_string(errno) + ")",
-                              tmp.string());
+                              path_utf8(tmp));
         }
         out << text << '\n';
-        if (!out) return make_error(ErrorCode::IoError, "write failed", tmp.string());
+        if (!out) return make_error(ErrorCode::IoError, "write failed", path_utf8(tmp));
     }
     std::error_code ec;
     fs::rename(tmp, path, ec);
     if (ec) {
         fs::remove(tmp, ec);
-        return make_error(ErrorCode::IoError, "rename failed", path.string());
+        return make_error(ErrorCode::IoError, "rename failed", path_utf8(path));
     }
     return true;
 }
@@ -227,22 +231,22 @@ Result<std::string> write_sidecar(const MaterialSet& set, const SerializeOptions
         return make_error(ErrorCode::InvalidArgument, "set has no source_dir", set.name);
     }
     const std::string name = set.name.empty() ? "material" : set.name;
-    const fs::path path = fs::path(set.source_dir) / (name + ".pbr.json");
+    const fs::path path = path_from_utf8(set.source_dir) / (name + ".pbr.json");
     auto written = write_sidecar_to(set, path, options);
     if (!written.ok()) return written.error();
-    return path.string();
+    return path_utf8(path);
 }
 
 Result<MaterialSet> read_sidecar(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
-    if (!in) return make_error(ErrorCode::NotFound, "cannot open sidecar", path.string());
+    if (!in) return make_error(ErrorCode::NotFound, "cannot open sidecar", path_utf8(path));
 
     json doc;
     try {
         doc = json::parse(in);
     } catch (const std::exception& e) {
         return make_error(ErrorCode::ParseError, std::string("invalid JSON: ") + e.what(),
-                          path.string());
+                          path_utf8(path));
     }
 
     const int schema = doc.value("schema_version", 0);
@@ -250,10 +254,10 @@ Result<MaterialSet> read_sidecar(const fs::path& path) {
         return make_error(ErrorCode::Unsupported,
                           "sidecar schema_version " + std::to_string(schema) +
                               " is newer than this build",
-                          path.string());
+                          path_utf8(path));
     }
     if (schema < 1) {
-        return make_error(ErrorCode::ParseError, "sidecar has no schema_version", path.string());
+        return make_error(ErrorCode::ParseError, "sidecar has no schema_version", path_utf8(path));
     }
 
     MaterialSet set;
@@ -263,7 +267,7 @@ Result<MaterialSet> read_sidecar(const fs::path& path) {
         set.name = s.value("name", "");
         set.source_dir = s.value("source_dir", ".");
         if (set.source_dir == "." || set.source_dir.empty()) {
-            set.source_dir = path.parent_path().string();
+            set.source_dir = path_utf8(path.parent_path());
         }
         set.profile_id = s.value("profile", "generic");
         set.confidence = s.value("confidence", 0.0f);
@@ -272,7 +276,7 @@ Result<MaterialSet> read_sidecar(const fs::path& path) {
             set.model = *model;
         }
         set.detected_at_epoch = 0;
-        set.sidecar_path = path.string();
+        set.sidecar_path = path_utf8(path);
 
         if (doc.contains("maps")) {
             for (const auto& m : doc.at("maps")) {
@@ -283,8 +287,9 @@ Result<MaterialSet> read_sidecar(const fs::path& path) {
                 binding.relative_path = m.value("path", "");
                 binding.path = binding.relative_path;
                 if (!binding.relative_path.empty() &&
-                    fs::path(binding.relative_path).is_relative()) {
-                    binding.path = (fs::path(set.source_dir) / binding.relative_path).string();
+                    path_from_utf8(binding.relative_path).is_relative()) {
+                    binding.path = path_utf8(path_from_utf8(set.source_dir) /
+                                             path_from_utf8(binding.relative_path));
                 }
                 if (const auto cs = colorspace_from_string(m.value("colorspace", "Linear"));
                     cs.has_value()) {
@@ -318,11 +323,11 @@ Result<MaterialSet> read_sidecar(const fs::path& path) {
         }
     } catch (const std::exception& e) {
         return make_error(ErrorCode::ParseError, std::string("schema error: ") + e.what(),
-                          path.string());
+                          path_utf8(path));
     }
 
     if (set.name.empty()) {
-        return make_error(ErrorCode::ParseError, "sidecar has no set name", path.string());
+        return make_error(ErrorCode::ParseError, "sidecar has no set name", path_utf8(path));
     }
     return set;
 }
@@ -330,8 +335,10 @@ Result<MaterialSet> read_sidecar(const fs::path& path) {
 Result<bool> sidecar_is_fresh(const MaterialSet& cached) {
     if (cached.fingerprints.empty()) return true;  // hand-written sidecar: trust it
     for (const auto& fp : cached.fingerprints) {
-        fs::path absolute = fp.relative_path;
-        if (absolute.is_relative()) absolute = fs::path(cached.source_dir) / fp.relative_path;
+        fs::path absolute = path_from_utf8(fp.relative_path);
+        if (absolute.is_relative()) {
+            absolute = path_from_utf8(cached.source_dir) / path_from_utf8(fp.relative_path);
+        }
         std::error_code ec;
         if (!fs::exists(absolute, ec)) return false;
         if (static_cast<std::uint64_t>(fs::file_size(absolute, ec)) != fp.size) return false;

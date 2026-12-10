@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace sbp {
 
@@ -21,9 +22,26 @@ namespace sbp {
 /// the ANSI code page, so file I/O must not be handed UTF-8.
 [[nodiscard]] std::string path_native(const std::filesystem::path& path);
 
+/// A filesystem path from a UTF-8 label — the inverse of path_utf8().
+///
+/// The public API spells paths as UTF-8 `std::string`, so every point that turns
+/// one back into a path has to come through here. The implicit
+/// `std::filesystem::path(const std::string&)` constructor decodes its argument
+/// in the ANSI code page on Windows, so a CJK folder name would name a directory
+/// that does not exist.
+[[nodiscard]] std::filesystem::path path_from_utf8(const std::string& utf8);
+
 /// Native path from a UTF-8 label, for output names built from a template
 /// (`{set_name}.png` where the set name came from a CJK folder).
 [[nodiscard]] std::string utf8_to_native(const std::string& utf8);
+
+/// The process command line as UTF-8 arguments.
+///
+/// `main(int, char**)` receives argv in the ANSI code page on Windows, so a
+/// folder named in Chinese arrives mangled before the program can do anything.
+/// This reads the wide command line instead. Empty on platforms whose argv is
+/// already UTF-8; callers keep their own argv in that case.
+[[nodiscard]] std::vector<std::string> command_line_utf8();
 
 }  // namespace sbp
 

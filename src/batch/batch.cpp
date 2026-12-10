@@ -39,22 +39,27 @@ namespace sbp {
 namespace {
 
 /// Different folders routinely share a display name ("wood", "brick", "concrete"),
-/// so `{set_name}_{w}x{h}{ext}` silently made later sets overwrite earlier ones.
+/// so `{set_name}_preview{ext}` silently made later sets overwrite earlier ones.
 /// Only the colliding names get a suffix, which keeps every non-colliding output
 /// path — and therefore resume behaviour — byte-identical to before.
-std::string disambiguate_name(const std::string& file, const MaterialSet& material,
-                              std::size_t index, std::set<std::string>& used) {
-    const fs::path path(file);
-    const std::string ext = path.extension().string();
-    const std::string stem = path.stem().string();
-    const fs::path dir = path.parent_path();
+///
+/// Resolution happens in path space, not name space: two sets may legitimately
+/// produce the same file name in different folders when output_beside_material
+/// is set, and only the full path decides whether they collide.
+std::string disambiguate_path(const fs::path& dir, const std::string& file,
+                              const MaterialSet& material, std::size_t index,
+                              std::set<std::string>& used) {
+    const fs::path path = path_from_utf8(file);
+    const std::string ext = path_utf8(path.extension());
+    const std::string stem = path_utf8(path.stem());
     const std::string tag =
         material.id.size() >= 8 ? material.id.substr(0, 8) : std::to_string(index + 1);
 
-    std::string candidate = (dir / (stem + "_" + tag + ext)).string();
+    std::string candidate = path_utf8(dir / path_from_utf8(stem + "_" + tag + ext));
     unsigned salt = 2;
     while (!used.insert(candidate).second) {
-        candidate = (dir / (stem + "_" + tag + "_" + std::to_string(salt) + ext)).string();
+        candidate = path_utf8(dir / path_from_utf8(stem + "_" + tag + "_" +
+                                                   std::to_string(salt) + ext));
         ++salt;
     }
     return candidate;
@@ -67,7 +72,7 @@ bool existing_output_looks_complete(const fs::path& path) {
     const std::uintmax_t size = fs::file_size(path, ec);
     if (ec || size < 12) return false;
 
-    std::string ext = path.extension().string();
+    std::string ext = path_utf8(path.extension());
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     constexpr unsigned char kPngSignature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
     constexpr unsigned char kWebpSignature[12] = {'R', 'I', 'F', 'F', 0, 0, 0, 0,
@@ -161,14 +166,18 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
         report.peak_rss_bytes = peak_rss_bytes();
         return report;
     }
-    if (spec_.output_dir.empty()) {
+    const bool beside = spec_.output_beside_material;
+    if (!beside && spec_.output_dir.empty()) {
         return make_error(ErrorCode::InvalidArgument, "batch has no output_dir", "BatchEngine");
     }
 
     std::error_code ec;
-    fs::create_directories(spec_.output_dir, ec);
-    if (ec) {
-        return make_error(ErrorCode::IoError, "cannot create output directory", spec_.output_dir);
+    if (!beside) {
+        fs::create_directories(path_from_utf8(spec_.output_dir), ec);
+        if (ec) {
+            return make_error(ErrorCode::IoError, "cannot create output directory",
+                              spec_.output_dir);
+        }
     }
 
     const std::size_t count = spec_.materials.size();
@@ -190,15 +199,22 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
         fields.height = spec_.settings.height;
         fields.extension = std::string(output_format_extension(spec_.format));
         std::string file = format_output_name(spec_.filename_pattern, fields);
-        if (!fs::path(file).has_extension()) {
+        if (!path_from_utf8(file).has_extension()) {
             file += fields.extension;
         }
-        if (!used_names.insert(file).second) {
-            const std::string unique = disambiguate_name(file, material, i, used_names);
+        // Collisions are decided on the full output path, so two sets that share
+        // a name in different folders keep their own preview when writing beside
+        // the material.
+        const fs::path dir = (beside && !material.source_dir.empty())
+                                 ? path_from_utf8(material.source_dir)
+                                 : path_from_utf8(spec_.output_dir);
+        if (!used_names.insert(path_utf8(dir / path_from_utf8(file))).second) {
+            const std::string unique = disambiguate_path(dir, file, material, i, used_names);
             report.warnings.push_back("name-collision: " + item.set_name + " -> " + unique);
-            file = unique;
+            item.output_path = unique;
+        } else {
+            item.output_path = path_utf8(dir / path_from_utf8(file));
         }
-        item.output_path = (fs::path(spec_.output_dir) / file).string();
     }
 
     unsigned workers = spec_.workers;
@@ -224,9 +240,14 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
         auto backend = create_backend(spec_.backend, &fallback_reason);
 
         for (;;) {
-            // continue_on_error = false stops scheduling further work, but items
+            // A stop request -- external (should_stop) or continue_on_error =
+            // false after a failure -- stops scheduling further work, but items
             // already handed to other workers still finish and report.
-            if (!spec_.continue_on_error && stop.load(std::memory_order_relaxed)) break;
+            if (stop.load(std::memory_order_relaxed)) break;
+            if (spec_.should_stop && spec_.should_stop()) {
+                stop.store(true, std::memory_order_relaxed);
+                break;
+            }
             const std::size_t index = next.fetch_add(1);
             if (index >= count) break;
 
@@ -244,7 +265,7 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
                 item.error = backend.error();
                 failed = true;
             } else {
-                const fs::path out_path(item.output_path);
+                const fs::path out_path = path_from_utf8(item.output_path);
                 std::error_code exists_ec;
                 if (spec_.skip_existing && fs::exists(out_path, exists_ec) &&
                     existing_output_looks_complete(out_path)) {
@@ -261,7 +282,7 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
                             item.error = rendered.error();
                         } else {
                             auto written = write_image(rendered.value().image,
-                                                       out_path.string());
+                                                       item.output_path);
                             if (!written.ok()) {
                                 item.error = written.error();
                             } else {
@@ -308,15 +329,20 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
     for (auto& thread : pool) thread.join();
 
     // Items that were never picked up still get exactly one entry, flagged as
-    // cancelled rather than silently missing from the report.
+    // cancelled rather than silently missing from the report. They stay inside
+    // `failed` (the run did not deliver them) but `cancelled` separates "we
+    // stopped" from "it broke", and the message names the reason.
+    const bool user_cancel = spec_.should_stop && spec_.should_stop();
     for (std::size_t i = 0; i < count; ++i) {
         if (scheduled[i] != 0) continue;
         BatchItemResult& item = report.items[i];
         item.ok = false;
         item.error = make_error(ErrorCode::Cancelled,
-                                "not started: the batch stopped after an earlier failure",
+                                user_cancel ? "not started: the batch was cancelled"
+                                            : "not started: the batch stopped after an earlier failure",
                                 item.output_path);
         ++report.failed;
+        ++report.cancelled;
     }
 
     report.total_ms = total_timer.elapsed_ms();

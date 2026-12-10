@@ -8,6 +8,7 @@
 #include <string>
 
 #include "nlohmann/json.hpp"
+#include "sbp/core/paths.hpp"
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -199,15 +200,16 @@ Result<RenderSettings> settings_from_json(const std::string& text) {
 
 Result<bool> save_settings_file(const RenderSettings& settings, const std::string& path) {
     const std::string text = settings_to_json(settings);
-    const std::string temp = path + ".tmp";
+    const fs::path target = path_from_utf8(path);
+    const fs::path temp = path_from_utf8(path + ".tmp");
     {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        std::ofstream out(path_native(temp), std::ios::binary | std::ios::trunc);
         if (!out) return make_error(ErrorCode::IoError, "cannot open file for writing", path);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
         if (!out.good()) return make_error(ErrorCode::IoError, "cannot write settings", path);
     }
     std::error_code ec;
-    fs::rename(temp, path, ec);
+    fs::rename(temp, target, ec);
     if (ec) {
         fs::remove(temp, ec);
         return make_error(ErrorCode::IoError, "cannot move settings into place", path);
@@ -216,7 +218,7 @@ Result<bool> save_settings_file(const RenderSettings& settings, const std::strin
 }
 
 Result<RenderSettings> load_settings_file(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(utf8_to_native(path), std::ios::binary);
     if (!in) return make_error(ErrorCode::NotFound, "cannot open settings file", path);
     std::ostringstream buffer;
     buffer << in.rdbuf();

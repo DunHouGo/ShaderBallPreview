@@ -186,7 +186,7 @@ bool is_ignored_folder(const std::string& lower_name) {
 std::vector<fs::path> scan_files(const fs::path& root, const DetectOptions& options,
                                  std::vector<std::string>& warnings, std::size_t& scanned,
                                  std::vector<std::string>& depth_truncated,
-                                 std::vector<std::string>& ignored_folders) {
+                                 std::vector<std::string>& ignored_folders, bool& cancelled) {
     std::vector<fs::path> files;
     std::error_code ec;
     const int max_depth = options.max_depth;
@@ -194,22 +194,28 @@ std::vector<fs::path> scan_files(const fs::path& root, const DetectOptions& opti
     std::function<void(const fs::path&, int)> walk = [&](const fs::path& dir, int depth) {
         for (const auto& entry : fs::directory_iterator(dir, ec)) {
             if (ec) return;
+            // A cancel stops descending at every level, not just this one.
+            if (cancelled) return;
+            if (options.should_stop && options.should_stop()) {
+                cancelled = true;
+                return;
+            }
             const fs::path& p = entry.path();
-            const std::string name = p.filename().string();
+            const std::string name = path_utf8(p.filename());
             if (name.empty()) continue;
             if (options.ignore_hidden && name.front() == '.') continue;
             if (entry.is_directory()) {
                 if (is_ignored_folder(lower_copy(name))) {
-                    ignored_folders.push_back(p.string());
+                    ignored_folders.push_back(path_utf8(p));
                     continue;
                 }
                 if (depth + 1 <= max_depth) walk(p, depth + 1);
-                else depth_truncated.push_back(p.string());
+                else depth_truncated.push_back(path_utf8(p));
                 continue;
             }
             if (!entry.is_regular_file()) continue;
 
-            std::string ext = lower_copy(p.extension().string());
+            std::string ext = lower_copy(path_utf8(p.extension()));
             if (ext.empty()) continue;
             const bool allowed =
                 std::find(options.extensions.begin(), options.extensions.end(), ext) !=
@@ -218,8 +224,9 @@ std::vector<fs::path> scan_files(const fs::path& root, const DetectOptions& opti
             if (is_ignored_name(lower_copy(name))) continue;
 
             ++scanned;
+            if (options.on_file) options.on_file(scanned);
             if (!has_image_magic(p)) {
-                warnings.push_back("not-an-image: " + p.string());
+                warnings.push_back("not-an-image: " + path_utf8(p));
                 continue;
             }
             files.push_back(fs::absolute(p));
@@ -241,7 +248,7 @@ float coverage_of(const MaterialSet& set) {
 
 MaterialSet build_set(Group& group, const DetectOptions& options) {
     MaterialSet set;
-    set.name = group.display_name.empty() ? fs::path(group.source_dir).filename().string()
+    set.name = group.display_name.empty() ? path_utf8(path_from_utf8(group.source_dir).filename())
                                           : group.display_name;
     set.source_dir = group.source_dir;
     set.profile_id = "generic";
@@ -252,10 +259,10 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
                                std::to_string(options.max_files_per_set) + ")");
     }
 
-    auto relativize = [&](const std::string& absolute_path) {
+    auto relativize = [&](const fs::path& absolute_path) {
         std::error_code rel_ec;
-        const auto rel = fs::relative(absolute_path, set.source_dir, rel_ec);
-        if (rel_ec || rel.empty()) return path_utf8(fs::path(absolute_path).filename());
+        const auto rel = fs::relative(absolute_path, path_from_utf8(set.source_dir), rel_ec);
+        if (rel_ec || rel.empty()) return path_utf8(absolute_path.filename());
         return path_utf8(rel);
     };
 
@@ -283,8 +290,8 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
             for (const auto& channel : file.packed) {
                 MapBinding binding;
                 binding.role = channel.role;
-                binding.path = file.path.string();
-                binding.relative_path = relativize(binding.path);
+                binding.path = path_utf8(file.path);
+                binding.relative_path = relativize(file.path);
                 binding.colorspace = default_colorspace(channel.role);
                 binding.confidence = file.confidence;
                 binding.matched_rule = file.rule_id;
@@ -297,8 +304,8 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
         }
         MapBinding binding;
         binding.role = file.role;
-        binding.path = file.path.string();
-        binding.relative_path = relativize(binding.path);
+        binding.path = path_utf8(file.path);
+        binding.relative_path = relativize(file.path);
         binding.colorspace = file.colorspace;
         binding.confidence = file.confidence;
         binding.matched_rule = file.rule_id;
@@ -374,7 +381,7 @@ MaterialSet build_set(Group& group, const DetectOptions& options) {
     // Unmatched files are reported rather than silently dropped.
     for (const auto& file : group.files) {
         if (file.role == TextureRole::Unknown) {
-            set.warnings.push_back("unmatched-file: " + relativize(file.path.string()));
+            set.warnings.push_back("unmatched-file: " + relativize(file.path));
         }
     }
 
@@ -432,15 +439,19 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
     ScopedTimer timer;
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
-        return make_error(ErrorCode::NotFound, "not a directory", root.string());
+        return make_error(ErrorCode::NotFound, "not a directory", path_utf8(root));
     }
 
     DetectReport report;
     std::vector<std::string> depth_truncated;
     std::vector<std::string> ignored_folders;
+    bool cancelled = false;
     std::vector<fs::path> files = scan_files(root, options_, report.warnings,
                                              report.stats.files_scanned, depth_truncated,
-                                             ignored_folders);
+                                             ignored_folders, cancelled);
+    if (cancelled) {
+        return make_error(ErrorCode::Cancelled, "scan cancelled", path_utf8(root));
+    }
     if (!ignored_folders.empty()) {
         report.warnings.push_back("ignored-folder: " + std::to_string(ignored_folders.size()) +
                                   " demo/preview directory(ies) skipped");
@@ -481,11 +492,10 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
             const fs::path dir = file.parent_path();
             std::error_code ec2;
             for (const auto& entry : fs::directory_iterator(dir, ec2)) {
-                if (entry.path().extension() == ".json" &&
-                    entry.path().string().size() > 9 &&
-                    entry.path().string().rfind(".pbr.json") ==
-                        entry.path().string().size() - 9) {
-                    sidecars_by_dir[dir.string()].push_back(entry.path());
+                const std::string file_name = path_utf8(entry.path().filename());
+                if (file_name.size() > 9 &&
+                    file_name.rfind(".pbr.json") == file_name.size() - 9) {
+                    sidecars_by_dir[path_utf8(dir)].push_back(entry.path());
                 }
             }
         }
@@ -502,7 +512,7 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
                 }
                 MaterialSet set = std::move(cached.value());
                 for (const auto& binding : set.maps) {
-                    consumed.insert(fs::path(binding.path).lexically_normal().string());
+                    consumed.insert(path_utf8(path_from_utf8(binding.path).lexically_normal()));
                 }
                 if (!set.name.empty()) claimed_names.insert_or_assign(set.name, set.confidence);
                 ++report.stats.sidecar_hits;
@@ -516,7 +526,7 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
     const bool only_cache = options_.cache == CachePolicy::Prefer;
 
     for (const auto& path : files) {
-        if (only_cache && consumed.count(path.lexically_normal().string()) > 0) continue;
+        if (only_cache && consumed.count(path_utf8(path.lexically_normal())) > 0) continue;
 
         ScannedFile file;
         file.path = path;
@@ -525,7 +535,7 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
         file.filename = path_utf8(path.filename());
         file.stem = path_utf8(path.stem());
         file.colorspace = ColorSpace::Linear;
-        file.format = format_priority(path.extension().string());
+        file.format = format_priority(path_utf8(path.extension()));
 
         // One vendor-neutral keyword table decides every role; there is no
         // per-vendor fallback that could quietly disagree with it.
@@ -536,7 +546,7 @@ Result<DetectReport> Detector::detect_tree(const fs::path& root) const {
         }
 
         GroupKey key;
-        key.dir = path.parent_path().string();
+        key.dir = path_utf8(path.parent_path());
         key.residual = file.residual_key;
         auto& group = groups[key];
         if (group.files.empty()) {
@@ -603,12 +613,12 @@ Result<MaterialSet> Detector::detect_set(const fs::path& dir) const {
     auto report = detect_tree(dir);
     if (!report.ok()) return report.error();
     if (report.value().sets.empty()) {
-        return make_error(ErrorCode::NotFound, "no material set detected", dir.string());
+        return make_error(ErrorCode::NotFound, "no material set detected", path_utf8(dir));
     }
     // Prefer the set whose name matches the directory name; otherwise take the
     // highest-confidence set. Cache-pass sets are pushed first, so a stale
     // low-confidence sidecar must not shadow a fresh full re-detection.
-    const std::string dir_name = dir.filename().string();
+    const std::string dir_name = path_utf8(dir.filename());
     for (auto& set : report.value().sets) {
         if (set.name == dir_name) return set;
     }
@@ -625,7 +635,8 @@ Result<MaterialSet> Detector::override_role(MaterialSet set, TextureRole role,
     binding.role = role;
     binding.path = texture_path;
     std::error_code ec;
-    binding.relative_path = fs::relative(texture_path, set.source_dir, ec).string();
+    binding.relative_path =
+        path_utf8(fs::relative(path_from_utf8(texture_path), path_from_utf8(set.source_dir), ec));
     if (ec) binding.relative_path = texture_path;
     binding.colorspace = default_colorspace(role);
     binding.confidence = 1.0f;

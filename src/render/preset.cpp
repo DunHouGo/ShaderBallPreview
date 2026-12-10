@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "nlohmann/json.hpp"
+#include "sbp/core/paths.hpp"
 #include "sbp/render/settings_io.hpp"
 
 namespace fs = std::filesystem;
@@ -73,7 +74,7 @@ bool is_reserved_device_name(const std::string& stem) {
 }
 
 std::string file_stem(const std::string& path) {
-    return fs::path(path).stem().string();
+    return path_utf8(path_from_utf8(path).stem());
 }
 
 std::string iso8601_now() {
@@ -95,7 +96,8 @@ std::string environment(const char* name) {
 }
 
 std::string read_text_file(const std::string& path, std::string& error) {
-    std::ifstream in(path, std::ios::binary);
+    // The stream takes a narrow path, which the CRT reads in the ANSI code page.
+    std::ifstream in(utf8_to_native(path), std::ios::binary);
     if (!in) {
         error = "cannot open preset file";
         return {};
@@ -108,8 +110,8 @@ std::string read_text_file(const std::string& path, std::string& error) {
 bool same_path(const std::string& a, const std::string& b) {
     if (a.empty() || b.empty()) return false;
     std::error_code ec;
-    const fs::path ca = fs::weakly_canonical(a, ec);
-    const fs::path cb = fs::weakly_canonical(b, ec);
+    const fs::path ca = fs::weakly_canonical(path_from_utf8(a), ec);
+    const fs::path cb = fs::weakly_canonical(path_from_utf8(b), ec);
     return !ec && ca == cb;
 }
 
@@ -164,14 +166,15 @@ std::string sanitise_preset_name(const std::string& name) {
 
 std::string user_presets_dir() {
 #if defined(_WIN32)
+    // getenv() yields the ANSI spelling, which is exactly what fs::path's narrow
+    // constructor decodes; only the returned label is UTF-8.
     const std::string appdata = environment("APPDATA");
     const fs::path base = appdata.empty() ? fs::temp_directory_path() : fs::path(appdata);
-    return (base / "ShaderBallPreview" / "presets").string();
+    return path_utf8(base / "ShaderBallPreview" / "presets");
 #elif defined(__APPLE__)
     const std::string home = environment("HOME");
     const fs::path base = home.empty() ? fs::temp_directory_path() : fs::path(home);
-    return (base / "Library" / "Application Support" / "ShaderBallPreview" / "presets")
-        .string();
+    return path_utf8(base / "Library" / "Application Support" / "ShaderBallPreview" / "presets");
 #else
     std::string xdg = environment("XDG_CONFIG_HOME");
     fs::path base;
@@ -181,7 +184,7 @@ std::string user_presets_dir() {
         const std::string home = environment("HOME");
         base = home.empty() ? fs::temp_directory_path() : fs::path(home) / ".config";
     }
-    return (base / "ShaderBallPreview" / "presets").string();
+    return path_utf8(base / "ShaderBallPreview" / "presets");
 #endif
 }
 
@@ -190,7 +193,7 @@ std::vector<PresetRoot> preset_roots(const std::string& executable_dir,
     std::vector<PresetRoot> roots;
     auto add = [&roots](const fs::path& directory, PresetScope scope) {
         if (directory.empty()) return;
-        const std::string text = directory.string();
+        const std::string text = path_utf8(directory);
         for (const PresetRoot& existing : roots) {
             if (same_path(existing.directory, text)) return;
         }
@@ -198,7 +201,7 @@ std::vector<PresetRoot> preset_roots(const std::string& executable_dir,
     };
 
     if (!executable_dir.empty()) {
-        const fs::path exe = executable_dir;
+        const fs::path exe = path_from_utf8(executable_dir);
         add(exe / "Presets", PresetScope::Bundled);
         add(exe / ".." / "Resources" / "Presets", PresetScope::Bundled);
     }
@@ -212,7 +215,7 @@ std::vector<PresetRoot> preset_roots(const std::string& executable_dir,
 
     for (const std::string& material_dir : material_dirs) {
         if (material_dir.empty()) continue;
-        const fs::path folder = material_dir;
+        const fs::path folder = path_from_utf8(material_dir);
         add(folder, PresetScope::MaterialFolder);
         add(folder / "presets", PresetScope::MaterialFolder);
     }
@@ -226,7 +229,7 @@ namespace {
 bool accept_preset_filename(const fs::path& path, PresetScope scope) {
     if (path.extension() != ".json") return false;
     if (scope != PresetScope::MaterialFolder) return true;
-    const std::string filename = path.filename().string();
+    const std::string filename = path_utf8(path.filename());
     if (filename == "preset.json") return true;
     static const std::string kSuffix = ".preset.json";
     return filename.size() > kSuffix.size() &&
@@ -241,15 +244,16 @@ std::vector<PresetInfo> list_presets(const std::vector<PresetRoot>& roots) {
 
     for (const PresetRoot& root : roots) {
         std::error_code ec;
-        if (!fs::is_directory(root.directory, ec)) continue;
-        for (const auto& entry : fs::directory_iterator(root.directory, ec)) {
+        const fs::path root_dir = path_from_utf8(root.directory);
+        if (!fs::is_directory(root_dir, ec)) continue;
+        for (const auto& entry : fs::directory_iterator(root_dir, ec)) {
             if (ec) break;
             if (!entry.is_regular_file(ec)) continue;
             if (!accept_preset_filename(entry.path(), root.scope)) continue;
 
             PresetInfo info;
-            info.path = entry.path().string();
-            info.id = entry.path().stem().string();
+            info.path = path_utf8(entry.path());
+            info.id = path_utf8(entry.path().stem());
             info.name = info.id;
             info.scope = root.scope;
 
@@ -297,21 +301,21 @@ Result<std::string> resolve_preset(const std::string& reference,
         return make_error(ErrorCode::InvalidArgument, "preset name is empty", "resolve_preset");
     }
     std::error_code ec;
+    const fs::path reference_path = path_from_utf8(reference);
     const bool looks_like_path =
         reference.find('/') != std::string::npos || reference.find('\\') != std::string::npos ||
-        fs::path(reference).extension() == ".json";
+        reference_path.extension() == ".json";
     if (looks_like_path) {
-        if (!fs::is_regular_file(reference, ec)) {
+        if (!fs::is_regular_file(reference_path, ec)) {
             return make_error(ErrorCode::NotFound, "preset file not found", reference);
         }
-        return fs::weakly_canonical(reference, ec).string();
+        return path_utf8(fs::weakly_canonical(reference_path, ec));
     }
     // Most specific scope first so a folder preset shadows a user preset.
     for (auto it = roots.rbegin(); it != roots.rend(); ++it) {
-        const fs::path candidate =
-            fs::path(it->directory) / (reference + fs::path(".json").string());
+        const fs::path candidate = path_from_utf8(it->directory) / path_from_utf8(reference + ".json");
         if (fs::is_regular_file(candidate, ec)) {
-            return fs::weakly_canonical(candidate, ec).string();
+            return path_utf8(fs::weakly_canonical(candidate, ec));
         }
         if (ec) ec.clear();
     }
@@ -426,7 +430,7 @@ Result<bool> save_preset_file(const PresetDocument& preset, const std::string& p
     }
 
     std::error_code ec;
-    const fs::path target(path);
+    const fs::path target = path_from_utf8(path);
     if (target.has_parent_path()) fs::create_directories(target.parent_path(), ec);
     if (ec) {
         return make_error(ErrorCode::IoError, "cannot create preset directory: " + ec.message(),
@@ -434,14 +438,14 @@ Result<bool> save_preset_file(const PresetDocument& preset, const std::string& p
     }
 
     const std::string text = preset_to_json(document);
-    const std::string temp = path + ".tmp";
+    const fs::path temp = path_from_utf8(path + ".tmp");
     {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        std::ofstream out(path_native(temp), std::ios::binary | std::ios::trunc);
         if (!out) return make_error(ErrorCode::IoError, "cannot open file for writing", path);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
         if (!out.good()) return make_error(ErrorCode::IoError, "cannot write preset", path);
     }
-    fs::rename(temp, path, ec);
+    fs::rename(temp, target, ec);
     if (ec) {
         fs::remove(temp, ec);
         return make_error(ErrorCode::IoError, "cannot move preset into place", path);
@@ -459,14 +463,14 @@ Result<std::string> import_preset_file(const std::string& source, const std::str
     const std::string stem = sanitise_preset_name(document.name);
     document.name = stem;
 
-    const fs::path destination = fs::path(directory) / (stem + ".json");
-    if (same_path(source, destination.string())) return destination.string();
+    const fs::path destination = path_from_utf8(directory) / path_from_utf8(stem + ".json");
+    if (same_path(source, path_utf8(destination))) return path_utf8(destination);
 
-    auto saved = save_preset_file(document, destination.string());
+    auto saved = save_preset_file(document, path_utf8(destination));
     if (!saved.ok()) {
-        return make_error(saved.error().code, saved.error().message, destination.string());
+        return make_error(saved.error().code, saved.error().message, path_utf8(destination));
     }
-    return destination.string();
+    return path_utf8(destination);
 }
 
 }  // namespace sbp

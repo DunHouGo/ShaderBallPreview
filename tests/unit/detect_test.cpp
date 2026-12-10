@@ -15,6 +15,9 @@
 //   - one channel shipped in several container formats resolves to the richest
 //     container (EXR > TIFF > PNG > TGA > JPG)
 //   - Chinese map names classify like English ones
+//   - a Chinese *library root* works: the public API spells paths in UTF-8, and
+//     the narrow fs::path constructor used to decode them in the ANSI code page,
+//     so a library at .../素材库 walked a directory that does not exist
 //
 // Only the 8-byte PNG signature is written: detection reads headers, not pixels.
 
@@ -25,6 +28,7 @@
 #include <vector>
 
 #include "sbp/api.hpp"
+#include "sbp/core/paths.hpp"
 #include "test_scratch.hpp"
 
 namespace fs = std::filesystem;
@@ -77,7 +81,9 @@ bool has_warning(const std::vector<std::string>& warnings, const std::string& ne
 const sbp::MaterialSet* find_by_dir(const sbp::DetectReport& report, const fs::path& dir) {
     const std::string want = dir.filename().string();
     for (const auto& set : report.sets) {
-        if (fs::path(set.source_dir).filename().string() == want) return &set;
+        // source_dir is UTF-8, so it must come back through path_from_utf8();
+        // fs::path(std::string) would decode a CJK folder as ANSI and miss.
+        if (sbp::path_from_utf8(set.source_dir).filename().string() == want) return &set;
     }
     return nullptr;
 }
@@ -161,6 +167,52 @@ int main() {
                 check(count_role(*cjk_set, sbp::TextureRole::Normal) == 1, "法线 binds as normal");
                 check(count_role(*cjk_set, sbp::TextureRole::Roughness) == 1,
                       "粗糙度 binds as roughness");
+            }
+        }
+    }
+
+    // ---- a CJK root path
+    //
+    // The whole public API spells paths as UTF-8, so detection has to survive a
+    // Chinese library root, not just Chinese file names inside an ASCII root.
+    // Regression: the detector built fs::path(root) from the UTF-8 std::string,
+    // which the narrow constructor decodes in the ANSI code page, so a library at
+    // .../素材库 walked a directory that does not exist and reported zero sets.
+    {
+        const fs::path cjk_root = root / fs::path(u8"素材库");
+        const fs::path cjk_set = cjk_root / fs::path(u8"木地板_01");
+        make_dir(cjk_set, {"wood_basecolor.png", "wood_normal.png", "wood_roughness.png"});
+
+        auto report = sbp::detect_folder(sbp::path_utf8(cjk_root), options);
+        check(report.ok(), "detect_folder accepts a CJK root");
+        if (report.ok()) {
+            const sbp::MaterialSet* found = find_by_dir(report.value(), cjk_set);
+            check(found != nullptr, "a CJK root yields the set inside it");
+            if (found != nullptr) {
+                // The set name comes from the map stems, so it stays ASCII here;
+                // what the CJK root must preserve is the folder it lives in.
+                check(found->name == std::string("wood"),
+                      "the set name is derived from the ASCII map stems");
+                check(found->maps.size() == 3, "every map in a CJK root is bound");
+                check(found->source_dir == sbp::path_utf8(cjk_set),
+                      "source_dir keeps the UTF-8 spelling of the folder");
+
+                // The sidecar has to land next to the maps inside the CJK folder.
+                auto wrote = sbp::write_sidecar(*found);
+                check(wrote.ok(), "writing a sidecar in a CJK folder succeeds");
+                if (wrote.ok()) {
+                    check(fs::exists(sbp::path_from_utf8(wrote.value())),
+                          "the sidecar exists at the path the writer reported");
+                    check(fs::exists(cjk_set / fs::path(u8"wood.pbr.json")),
+                          "the sidecar lands beside the maps, not at the root");
+                    auto cached = sbp::read_sidecar(sbp::path_from_utf8(wrote.value()));
+                    check(cached.ok(), "the sidecar in a CJK folder reads back");
+                    if (cached.ok()) {
+                        check(cached.value().source_dir == sbp::path_utf8(cjk_set),
+                              "a sidecar inside the set folder resolves source_dir to '.'");
+                        check(cached.value().maps.size() == 3, "the cached set keeps three maps");
+                    }
+                }
             }
         }
     }

@@ -6,7 +6,9 @@
 //   - with continue_on_error = false, unscheduled items are reported, not lost
 //   - a second run skips 100% of completed outputs, and only complete ones
 //   - a truncated leftover output is re-rendered instead of skipped
+//   - should_stop cancels scheduling and reports the rest as cancelled
 
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <set>
@@ -217,6 +219,44 @@ int main() {
             check(failed == r.items.size(), "the run stops before the healthy tail");
             check(cancelled == r.items.size() - 1,
                   "unscheduled materials are marked Cancelled rather than dropped");
+        }
+    }
+
+    // ---- should_stop (interactive cancel): stops scheduling, keeps the report
+    {
+        sbp::BatchSpec cancel_spec = spec;
+        cancel_spec.output_dir = (work / "out_cancel").string();
+        cancel_spec.skip_existing = false;
+        cancel_spec.workers = 1;
+        cancel_spec.materials.clear();
+        for (int i = 0; i < 6; ++i) {
+            sbp::MaterialSet material = make_set("cancel_" + std::to_string(i));
+            material.id = "id-cancel-" + std::to_string(i);
+            cancel_spec.materials.push_back(material);
+        }
+
+        // One worker polls before each item: the first poll (0) schedules item
+        // 0, the second (1) cancels, so exactly one material is attempted.
+        std::atomic<int> polls{0};
+        cancel_spec.should_stop = [&polls] { return polls.fetch_add(1) >= 1; };
+
+        auto cancel_report = sbp::run_batch(cancel_spec);
+        check(cancel_report.ok(), "cancelled batch still returns a report");
+        if (cancel_report.ok()) {
+            const auto& r = cancel_report.value();
+            check(r.items.size() == cancel_spec.materials.size(),
+                  "cancelled batch keeps one entry per material");
+            check(r.succeeded == 1, "should_stop stops after the first scheduled item");
+            check(r.cancelled == 5, "unscheduled entries are counted as cancelled");
+            check(r.failed == 5, "cancelled entries stay inside failed (no silent loss)");
+            std::size_t not_started = 0;
+            for (const auto& item : r.items) {
+                if (!item.ok && item.error.code == sbp::ErrorCode::Cancelled &&
+                    item.error.message.find("cancelled") != std::string::npos) {
+                    ++not_started;
+                }
+            }
+            check(not_started == 5, "the report says the run was cancelled, not that it broke");
         }
     }
 

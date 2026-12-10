@@ -21,6 +21,7 @@
 
 #include "nlohmann/json.hpp"
 #include "sbp/api.hpp"
+#include "sbp/core/paths.hpp"
 #include "sbp/render/backend.hpp"
 #include "sbp/render/output_name.hpp"
 #include "sbp/render/preset.hpp"
@@ -56,6 +57,8 @@ void print_usage() {
         "\n"
         "OUTPUT\n"
         "  --out <path>        Output file or directory (default: renders/)\n"
+        "  --beside            Write each batch preview next to its .pbr.json\n"
+        "                      (ignores --out; batch default name {set_name}_preview{ext})\n"
         "  --format <name>     Generated-name container: png|jpg|exr|bmp|webp (default png)\n"
         "  --filename <pat>    Filename pattern; tokens below (default: see docs)\n"
         "  --tag <label>       Stamp a free-form label into the generated name\n"
@@ -150,6 +153,7 @@ struct Args {
     bool no_cache = false;
     bool no_skip = false;
     bool stop_on_error = false;
+    bool beside = false;
     bool json = false;
     bool quiet = false;
     bool git_sha = false;
@@ -248,6 +252,8 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.no_skip = true;
         } else if (a == "--stop-on-error") {
             args.stop_on_error = true;
+        } else if (a == "--beside") {
+            args.beside = true;
         } else if (a == "--json") {
             args.json = true;
         } else if (a == "--quiet") {
@@ -431,9 +437,9 @@ struct OutputNamePlan {
     std::string pattern;
 };
 
-/// `base` is the historical default without a stamp: "{set_name}{ext}" for
-/// render, "{set_name}_{w}x{h}{ext}" for batch. When a stamp is requested and
-/// the caller did not pass --filename, inject it next to {set_name}.
+/// `base` is the default without a stamp: "{set_name}{ext}" for render,
+/// "{set_name}_preview{ext}" for batch. When a stamp is requested and the
+/// caller did not pass --filename, inject it next to {set_name}.
 OutputNamePlan output_name_plan(const Args& args, const char* base_pattern) {
     OutputNamePlan plan;
     if (!args.format_name.empty() &&
@@ -732,10 +738,13 @@ int cmd_batch(const Args& args) {
     }
 
     sbp::BatchSpec spec;
-    const OutputNamePlan plan = output_name_plan(args, "{set_name}_{w}x{h}{ext}");
+    const OutputNamePlan plan = output_name_plan(args, "{set_name}_preview{ext}");
     spec.materials = report.value().sets;
     spec.settings = render_settings(args);
-    spec.output_dir = args.out.empty() ? "renders" : args.out;
+    // --beside writes each preview next to its own .pbr.json, so a central
+    // output directory is meaningless there and stays empty by design.
+    spec.output_beside_material = args.beside;
+    spec.output_dir = args.beside ? std::string() : (args.out.empty() ? "renders" : args.out);
     spec.filename_pattern = plan.pattern;
     spec.format = plan.format;
     spec.tag = plan.tag;
@@ -803,6 +812,19 @@ int cmd_batch(const Args& args) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+    // argv is decoded in the ANSI code page, so a CJK folder argument arrives
+    // mangled before any code runs. Re-read the wide command line as UTF-8 and
+    // hand the parser that instead.
+    std::vector<std::string> utf8_args = sbp::command_line_utf8();
+    std::vector<char*> utf8_argv;
+    if (!utf8_args.empty()) {
+        utf8_argv.reserve(utf8_args.size());
+        for (std::string& text : utf8_args) utf8_argv.push_back(text.data());
+        argc = static_cast<int>(utf8_argv.size());
+        argv = utf8_argv.data();
+    }
+#endif
     Args args;
     if (!parse_args(argc, argv, args)) {
         print_usage();

@@ -23,8 +23,11 @@
 #include "stb_image_write.h"
 
 #include "sbp/core/log.hpp"
+#include "sbp/core/paths.hpp"
 #include "sbp/render/image_io.hpp"
 #include <webp/encode.h>
+
+namespace fs = std::filesystem;
 
 namespace sbp {
 
@@ -54,6 +57,9 @@ std::string extension_of(const std::string& path) {
 
 bool Texture2D::load(const std::string& path, ColorSpace colorspace, std::string& error) {
     const std::string ext = extension_of(path);
+    // `path` is UTF-8; every decoder below funnels into fopen(), which Microsoft's
+    // CRT reads in the ANSI code page, so the decoders get the native spelling.
+    const std::string native = utf8_to_native(path);
 
     if (ext == ".exr") {
         // tinyexr first: it needs no runtime dependency and covers the ZIP/PIZ
@@ -61,11 +67,11 @@ bool Texture2D::load(const std::string& path, ColorSpace colorspace, std::string
         // through to OpenEXR when that decoder is linked in.
         std::string tiny_error;
 #if defined(SBP_HAVE_TINYEXR)
-        if (sbp::detail::load_exr_with_tinyexr(path, *this, tiny_error)) return true;
+        if (sbp::detail::load_exr_with_tinyexr(native, *this, tiny_error)) return true;
 #endif
 #if defined(SBP_HAVE_OPENEXR)
         std::string openexr_error;
-        if (sbp::detail::load_exr_texture(path, *this, openexr_error)) return true;
+        if (sbp::detail::load_exr_texture(native, *this, openexr_error)) return true;
         error = "EXR decode failed (tinyexr: " + tiny_error + "; OpenEXR: " + openexr_error + ")";
 #else
         error = "EXR decode failed (" + tiny_error +
@@ -77,14 +83,14 @@ bool Texture2D::load(const std::string& path, ColorSpace colorspace, std::string
 
     if (ext == ".tif" || ext == ".tiff") {
         // TIFF is linear/raw data: no sRGB decode, same as EXR.
-        return sbp::detail::load_tiff_texture(path, *this, error);
+        return sbp::detail::load_tiff_texture(native, *this, error);
     }
 
     if (ext == ".hdr") {
         int w = 0;
         int h = 0;
         int channels = 0;
-        float* pixels = stbi_loadf(path.c_str(), &w, &h, &channels, 0);
+        float* pixels = stbi_loadf(native.c_str(), &w, &h, &channels, 0);
         if (pixels == nullptr) {
             error = std::string("stbi_loadf failed: ") + stbi_failure_reason();
             return false;
@@ -129,12 +135,12 @@ bool Texture2D::load(const std::string& path, ColorSpace colorspace, std::string
     int w = 0;
     int h = 0;
     int channels = 0;
-    const bool sixteen = is_16_bit(path);
+    const bool sixteen = is_16_bit(native);
     const float scale = sixteen ? 1.0f / 65535.0f : 1.0f / 255.0f;
 
     std::vector<float> pixels;
     if (sixteen) {
-        stbi_us* data16 = stbi_load_16(path.c_str(), &w, &h, &channels, 0);
+        stbi_us* data16 = stbi_load_16(native.c_str(), &w, &h, &channels, 0);
         if (data16 == nullptr) {
             error = std::string("stbi_load_16 failed: ") + stbi_failure_reason();
             return false;
@@ -146,7 +152,7 @@ bool Texture2D::load(const std::string& path, ColorSpace colorspace, std::string
         }
         stbi_image_free(data16);
     } else {
-        unsigned char* data8 = stbi_load(path.c_str(), &w, &h, &channels, 0);
+        unsigned char* data8 = stbi_load(native.c_str(), &w, &h, &channels, 0);
         if (data8 == nullptr) {
             error = std::string("stbi_load failed: ") + stbi_failure_reason();
             return false;
@@ -253,6 +259,7 @@ Result<bool> write_image(const ImageBuffer& image, const std::string& path) {
         return make_error(ErrorCode::InvalidArgument, "empty image", path);
     }
     const std::string ext = extension_of(path);
+    const fs::path target = path_from_utf8(path);
     const int w = static_cast<int>(image.width);
     const int h = static_cast<int>(image.height);
 
@@ -262,18 +269,22 @@ Result<bool> write_image(const ImageBuffer& image, const std::string& path) {
     static std::atomic<std::uint64_t> counter{0};
     const std::string temp_path =
         path + ".tmp" + std::to_string(counter.fetch_add(1)) + ext;
+    // The encoders below all fopen() their argument, which the CRT reads in the
+    // ANSI code page: they get the native spelling, the renames stay UTF-8.
+    const fs::path temp_file = path_from_utf8(temp_path);
+    const std::string temp_native = path_native(temp_file);
 
     int ok = 0;
     std::string encode_error;
     if (ext == ".png") {
-        ok = stbi_write_png(temp_path.c_str(), w, h, 4, image.pixels.data(), w * 4);
+        ok = stbi_write_png(temp_native.c_str(), w, h, 4, image.pixels.data(), w * 4);
     } else if (ext == ".jpg" || ext == ".jpeg") {
-        ok = stbi_write_jpg(temp_path.c_str(), w, h, 4, image.pixels.data(), 92);
+        ok = stbi_write_jpg(temp_native.c_str(), w, h, 4, image.pixels.data(), 92);
     } else if (ext == ".exr") {
 #if defined(SBP_HAVE_TINYEXR)
-        if (!sbp::detail::write_exr_rgba8(image, temp_path, encode_error)) {
+        if (!sbp::detail::write_exr_rgba8(image, temp_native, encode_error)) {
             std::error_code remove_ec;
-            std::filesystem::remove(temp_path, remove_ec);
+            fs::remove(temp_file, remove_ec);
             return make_error(ErrorCode::IoError, "EXR encode failed: " + encode_error, path);
         }
         ok = 1;
@@ -282,7 +293,7 @@ Result<bool> write_image(const ImageBuffer& image, const std::string& path) {
                           "EXR output requires the built-in tinyexr encoder", path);
 #endif
     } else if (ext == ".bmp") {
-        ok = stbi_write_bmp(temp_path.c_str(), w, h, 4, image.pixels.data());
+        ok = stbi_write_bmp(temp_native.c_str(), w, h, 4, image.pixels.data());
     } else if (ext == ".webp") {
         // Lossless WebP preserves every RGBA byte and keeps the alpha channel
         // intact (WebPEncodeLosslessRGBA's exact=0 only rewrites RGB of fully
@@ -292,15 +303,15 @@ Result<bool> write_image(const ImageBuffer& image, const std::string& path) {
             WebPEncodeLosslessRGBA(image.pixels.data(), w, h, w * 4, &encoded);
         if (encoded_size == 0 || encoded == nullptr) {
             std::error_code remove_ec;
-            std::filesystem::remove(temp_path, remove_ec);
+            fs::remove(temp_file, remove_ec);
             return make_error(ErrorCode::IoError, "WebP encode failed", path);
         }
         {
-            std::ofstream out(temp_path, std::ios::binary);
+            std::ofstream out(temp_native, std::ios::binary);
             if (!out) {
                 WebPFree(encoded);
                 std::error_code remove_ec;
-                std::filesystem::remove(temp_path, remove_ec);
+                fs::remove(temp_file, remove_ec);
                 return make_error(ErrorCode::IoError, "cannot open WebP output for writing", path);
             }
             out.write(reinterpret_cast<const char*>(encoded),
@@ -308,7 +319,7 @@ Result<bool> write_image(const ImageBuffer& image, const std::string& path) {
             WebPFree(encoded);
             if (!out) {
                 std::error_code remove_ec;
-                std::filesystem::remove(temp_path, remove_ec);
+                fs::remove(temp_file, remove_ec);
                 return make_error(ErrorCode::IoError, "WebP write failed", path);
             }
         }
@@ -319,13 +330,13 @@ Result<bool> write_image(const ImageBuffer& image, const std::string& path) {
 
     std::error_code ec;
     if (ok == 0) {
-        std::filesystem::remove(temp_path, ec);
+        fs::remove(temp_file, ec);
         return make_error(ErrorCode::IoError, "image encode/write failed", path);
     }
-    std::filesystem::rename(temp_path, path, ec);
+    fs::rename(temp_file, target, ec);
     if (ec) {
         std::error_code remove_ec;
-        std::filesystem::remove(temp_path, remove_ec);
+        fs::remove(temp_file, remove_ec);
         return make_error(ErrorCode::IoError, "cannot move the encoded image into place: " +
                                                   ec.message(),
                           path);
