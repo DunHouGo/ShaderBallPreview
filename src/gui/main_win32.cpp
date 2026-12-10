@@ -87,6 +87,11 @@ static std::string g_open_path;
 // threaded path can be exercised without clicking.
 static std::string g_batch_all_dir;
 static bool g_batch_exit_when_done = false;
+// Set by --batch-all, cleared by the first frame that sees a finished scan.
+static bool g_batch_pending = false;
+// True once that deferred start actually ran, so --batch-all does not quit
+// before its batch has begun.
+static bool g_batch_started = false;
 
 const char* L(const char* chinese, const char* english) { return g_cjk ? chinese : english; }
 
@@ -510,6 +515,16 @@ struct AppState {
     // confirmed the sets are grouped correctly.
     bool scan_write_sidecars = false;
     char set_filter[96] = {};
+    // A scan requested while another one is walking: started by reap_scan.
+    std::string scan_next_path;
+    std::string scan_next_focus;
+    bool scan_next_has_focus = false;
+    bool scan_next_pending = false;
+    // Filtered row indices, rebuilt only when the query or the set count moves:
+    // a library of a few thousand sets cannot be filtered per frame.
+    std::vector<int> filtered_sets;
+    std::string filtered_query;
+    std::size_t filtered_total = 0;
 
     std::uint64_t next_job_id = 1;
     bool dirty = true;
@@ -829,6 +844,10 @@ static void apply_scan_result(AppState& state, sbp::DetectReport report, const s
     }
 
     state.sets = std::move(report.sets);
+    if (g_trace) {
+        std::fprintf(stderr, "[scan] %zu set(s) from %s (%.0f ms, %zu files)\n", state.sets.size(),
+                     state.scan_path.c_str(), report.stats.elapsed_ms, report.stats.files_scanned);
+    }
     char buffer[192];
     std::snprintf(buffer, sizeof(buffer), "%zu %s (%.0f ms, %zu %s)", state.sets.size(),
                   L("套", "set(s)"), report.stats.elapsed_ms, report.stats.files_scanned,
@@ -868,9 +887,27 @@ static void apply_scan_result(AppState& state, sbp::DetectReport report, const s
 
 // Hands a finished scan back to the UI thread. Called once per frame so the
 // worker's result is picked up on the next frame after it stops.
+static void start_scan(AppState& state, const std::string& path, const std::string* focus_file);
+
+// Starts the scan that was queued while another one was walking, if any.
+static void start_pending_scan(AppState& state) {
+    if (!state.scan_next_pending) return;
+    state.scan_next_pending = false;
+    std::string path = std::move(state.scan_next_path);
+    std::string focus = std::move(state.scan_next_focus);
+    const bool has_focus = state.scan_next_has_focus;
+    state.scan_next_path.clear();
+    state.scan_next_focus.clear();
+    state.scan_next_has_focus = false;
+    start_scan(state, path, has_focus ? &focus : nullptr);
+}
+
 static void reap_scan(AppState& state) {
     if (state.scan_running.load(std::memory_order_relaxed)) return;
-    if (!state.scan_thread.joinable()) return;
+    if (!state.scan_thread.joinable()) {
+        start_pending_scan(state);
+        return;
+    }
     state.scan_thread.join();
 
     sbp::DetectReport result;
@@ -887,9 +924,10 @@ static void reap_scan(AppState& state) {
     }
     if (!ready) {
         if (!note.empty()) state.scan_status = note;
-        return;
+    } else {
+        apply_scan_result(state, std::move(result), note);
     }
-    apply_scan_result(state, std::move(result), note);
+    start_pending_scan(state);
 }
 
 // `focus_file` is set when the user opened a texture rather than a folder: the
@@ -897,7 +935,16 @@ static void reap_scan(AppState& state) {
 // The walk itself happens on a worker thread — a library of a few thousand sets
 // takes seconds, and doing that inline froze the window.
 static void start_scan(AppState& state, const std::string& path, const std::string* focus_file) {
-    if (state.scan_running.load(std::memory_order_relaxed)) return;
+    if (state.scan_running.load(std::memory_order_relaxed)) {
+        // One walk at a time. A request that arrives mid-scan is remembered and
+        // started by reap_scan once the current result has been applied —
+        // dropping it silently made "open image" look broken on a cold start.
+        state.scan_next_path = path;
+        state.scan_next_focus = focus_file ? *focus_file : std::string();
+        state.scan_next_has_focus = focus_file != nullptr;
+        state.scan_next_pending = true;
+        return;
+    }
     state.scan_status.clear();
     if (path.empty()) {
         state.scan_status = L("请先填写目录", "Folder is empty");
@@ -1571,24 +1618,38 @@ static void draw_material_section(AppState& state) {
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputTextWithHint(L("##filter", ""), L("筛选：名称或目录", "Filter: name or folder"),
                                  state.set_filter, sizeof(state.set_filter));
-        int shown = 0;
-        for (int i = 0; i < static_cast<int>(state.sets.size()); ++i) {
-            const auto& set = state.sets[static_cast<std::size_t>(i)];
-            if (!contains_ci(set.name, state.set_filter) &&
-                !contains_ci(set.source_dir, state.set_filter)) {
-                continue;
+        if (state.filtered_query != state.set_filter ||
+            state.filtered_total != state.sets.size()) {
+            state.filtered_sets.clear();
+            for (int i = 0; i < static_cast<int>(state.sets.size()); ++i) {
+                const auto& set = state.sets[static_cast<std::size_t>(i)];
+                if (contains_ci(set.name, state.set_filter) ||
+                    contains_ci(set.source_dir, state.set_filter)) {
+                    state.filtered_sets.push_back(i);
+                }
             }
-            ++shown;
-            // Same-named sets exist (wood, wood_2 …), so the row id is the index.
-            ImGui::PushID(i);
-            if (ImGui::Selectable(set.name.c_str(), i == state.set_index)) select_set(state, i);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", set.source_dir.c_str());
-            ImGui::PopID();
+            state.filtered_query = state.set_filter;
+            state.filtered_total = state.sets.size();
         }
+        // Clipped: a 2000-row library must not cost 2000 widgets per frame.
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(state.filtered_sets.size()));
+        while (clipper.Step()) {
+            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                const int i = state.filtered_sets[static_cast<std::size_t>(row)];
+                const auto& set = state.sets[static_cast<std::size_t>(i)];
+                // Same-named sets exist (wood, wood_2 …), so the row id is the index.
+                ImGui::PushID(i);
+                if (ImGui::Selectable(set.name.c_str(), i == state.set_index)) select_set(state, i);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", set.source_dir.c_str());
+                ImGui::PopID();
+            }
+        }
+        const std::size_t shown = state.filtered_sets.size();
         if (shown == 0) {
             ImGui::TextDisabled("%s", L("没有匹配的套图", "No set matches the filter"));
         } else if (state.set_filter[0] != '\0') {
-            ImGui::TextDisabled(L("%d / %zu 套", "%d of %zu set(s)"), shown, state.sets.size());
+            ImGui::TextDisabled(L("%zu / %zu 套", "%zu of %zu set(s)"), shown, state.sets.size());
         }
     }
     if (!state.map_summary.empty()) {
@@ -2318,6 +2379,14 @@ static void shutdown_app(AppState& state) {
 
 static void shutdown_gui(AppState& state) {
     g_tearing_down = true;
+    // Join the background threads before anything is destroyed: AppState is a
+    // static whose destructor would otherwise terminate on a joinable thread.
+    state.batch_cancel.store(true, std::memory_order_relaxed);
+    state.scan_cancel.store(true, std::memory_order_relaxed);
+    if (state.batch_thread.joinable()) state.batch_thread.join();
+    if (state.scan_thread.joinable()) state.scan_thread.join();
+    state.batch_running.store(false, std::memory_order_relaxed);
+    state.scan_running.store(false, std::memory_order_relaxed);
     shutdown_app(state);
     ImGui_ImplDX12_Shutdown();
     ImGui_ImplWin32_Shutdown();
@@ -2789,7 +2858,9 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE, LPSTR, int) {
     }
     if (!g_batch_all_dir.empty()) {
         std::snprintf(app().batch_dir, sizeof(app().batch_dir), "%s", g_batch_all_dir.c_str());
-        start_batch(app());
+        // --open scans on a worker thread, so the set list is still empty here;
+        // the batch starts once the first scan result has been applied.
+        g_batch_pending = true;
         g_batch_exit_when_done = true;
     }
 
@@ -2824,7 +2895,10 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE, LPSTR, int) {
         ImGui::NewFrame();
 
         AppState& state = app();
-        if (g_batch_exit_when_done && !state.batch_running.load(std::memory_order_relaxed)) {
+        // Only a batch that actually started may end the run: the flag is set
+        // before the deferred start, when nothing is running yet.
+        if (g_batch_exit_when_done && g_batch_started &&
+            !state.batch_running.load(std::memory_order_relaxed)) {
             {
                 std::lock_guard<std::mutex> lock(state.batch_mutex);
                 if (!state.batch_message.empty()) {
@@ -2837,6 +2911,12 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE, LPSTR, int) {
         process_frames(state);
         schedule_renders(state);
         draw_app(state);
+        // Deferred --batch-all: the scan has to land first.
+        if (g_batch_pending && !state.scan_running.load(std::memory_order_relaxed)) {
+            g_batch_pending = false;
+            g_batch_started = true;
+            start_batch(state);
+        }
 
         ImGui::Render();
 

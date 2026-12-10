@@ -52,15 +52,25 @@ std::string disambiguate_path(const fs::path& dir, const std::string& file,
     const fs::path path = path_from_utf8(file);
     const std::string ext = path_utf8(path.extension());
     const std::string stem = path_utf8(path.stem());
-    const std::string tag =
-        material.id.size() >= 8 ? material.id.substr(0, 8) : std::to_string(index + 1);
 
-    std::string candidate = path_utf8(dir / path_from_utf8(stem + "_" + tag + ext));
+    // Ordinal suffixes are what a person expects to see next to a preview
+    // (wood_preview_2.png); the set id only steps in when the folder already
+    // has thousands of same-named files and the ordinal walk gives up.
     unsigned salt = 2;
+    std::string candidate = path_utf8(dir / path_from_utf8(stem + "_" + std::to_string(salt) + ext));
     while (!used.insert(candidate).second) {
-        candidate = path_utf8(dir / path_from_utf8(stem + "_" + tag + "_" +
-                                                   std::to_string(salt) + ext));
+        if (salt > 999) {
+            const std::string tag =
+                material.id.size() >= 8 ? material.id.substr(0, 8) : std::to_string(index + 1);
+            candidate = path_utf8(dir / path_from_utf8(stem + "_" + tag + ext));
+            if (used.insert(candidate).second) break;
+            candidate = path_utf8(dir / path_from_utf8(stem + "_" + tag + "_" +
+                                                       std::to_string(salt) + ext));
+            ++salt;
+            continue;
+        }
         ++salt;
+        candidate = path_utf8(dir / path_from_utf8(stem + "_" + std::to_string(salt) + ext));
     }
     return candidate;
 }

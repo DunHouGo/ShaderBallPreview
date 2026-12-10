@@ -7,6 +7,7 @@
 //   - a second run skips 100% of completed outputs, and only complete ones
 //   - a truncated leftover output is re-rendered instead of skipped
 //   - should_stop cancels scheduling and reports the rest as cancelled
+//   - output_beside_material writes {set_name}_preview next to each set
 
 #include <atomic>
 #include <cstdio>
@@ -293,6 +294,42 @@ int main() {
                 if (warning.find("name-collision") != std::string::npos) warned = true;
             }
             check(warned, "output-name collisions are reported as warnings");
+        }
+    }
+
+    // ---- output_beside_material: one preview next to each .pbr.json
+    {
+        const fs::path beside_a = work / "beside_a";
+        const fs::path beside_b = work / "beside_b";
+        fs::create_directories(beside_a, ec);
+        fs::create_directories(beside_b, ec);
+
+        sbp::BatchSpec beside = spec;
+        beside.output_dir.clear();  // meaningless when writing beside the material
+        beside.output_beside_material = true;
+        beside.skip_existing = false;
+        beside.workers = 1;
+        beside.materials.clear();
+        for (const fs::path& dir : {beside_a, beside_b}) {
+            sbp::MaterialSet material = make_set("wood");
+            material.source_dir = dir.string();
+            beside.materials.push_back(material);
+        }
+
+        auto beside_report = sbp::run_batch(beside);
+        check(beside_report.ok(), "beside batch returns a report");
+        if (beside_report.ok()) {
+            const auto& r = beside_report.value();
+            check(r.succeeded == 2, "beside batch renders every set");
+            std::set<fs::path> parents;
+            bool named = true;
+            for (const auto& item : r.items) {
+                const fs::path out(item.output_path);
+                parents.insert(out.parent_path());
+                if (out.filename() != "wood_preview.png") named = false;
+            }
+            check(named, "beside outputs use the default {set_name}_preview name");
+            check(parents.size() == 2, "equal set names keep their own folder");
         }
     }
 
