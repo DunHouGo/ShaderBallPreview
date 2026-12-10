@@ -112,7 +112,7 @@ sbp version               版本与构建信息
 | `--spp` | 16 | 目标采样数（1–64），内部按 `round(sqrt(spp))²` 网格抖动：8 实际为 9、30 实际为 25，`--json` 的 `stats.samples` 给出真实值 |
 | `--preset <name｜file>` | 空 | 预设名或 JSON 路径；只作为基准，命令行上出现的其它开关仍覆盖它 |
 
-默认模板：render 为 `{set_name}{ext}`，batch 为 `{set_name}_{w}x{h}{ext}`。可用 token：
+默认模板：render 为 `{set_name}{ext}`，batch 为 `{set_name}_preview{ext}`。可用 token：
 
 | token | 含义 |
 |-------|------|
@@ -277,6 +277,9 @@ CPU 与 Metal 的画面一致性：512² 全图 PSNR 67 dB，测试内 96² PSNR
 
 ```bash
 sbp batch <library> --out renders/ --width 512 --spp 16 --workers 4
+
+# 缩略图整库：每套一张 <套图名>_preview.png，写在自身 .pbr.json 旁边
+sbp batch <library> --beside --filename "{set_name}_thumbnail{ext}" --width 256 --height 256
 ```
 
 | 选项 | 默认 | 说明 |
@@ -284,16 +287,18 @@ sbp batch <library> --out renders/ --width 512 --spp 16 --workers 4
 | `--workers <n>` | `min(hw, 4)` | worker 线程数，每线程独立后端实例 |
 | `--max-in-flight <n>` | 2 | 同时 prepare 的材质数（显存/内存保护）；`0` = 跟随 workers |
 | `--max-depth <n>` | 3 | 传给内部 `detect` 的递归深度（`0..64`） |
+| `--beside` | 关 | 不写 `--out`，把预览写到每套图自己的目录（`.pbr.json` 旁） |
+| `--filename <pat>` | `{set_name}_preview{ext}` | 文件名模板，见下方 token 表；不带扩展名时自动补 `{ext}` |
 | `--no-skip` | 关 | 即使目标文件已存在也重渲染 |
 | `--stop-on-error` | 关 | 首个失败后停止调度；未开始的任务标记为 `Cancelled`，仍逐条出现在报告里 |
 
 行为：
 
-- 先 `detect` 一次，再按 `filename_pattern`（默认 `{set_name}_{w}x{h}{ext}`）输出；`--format` 决定 `{ext}`（也支持 `.webp`）。
+- 先 `detect` 一次，再按 `filename_pattern`（默认 `{set_name}_preview{ext}`）输出；`--format` 决定 `{ext}`（也支持 `.webp`）。
 - **输出名冲突自动消歧**：不同子目录的同名套图（常见的 `wood`、`brick`）会输出为
-  `wood_512x512.png` 与 `wood_512x512_7f3b892f.png`（后缀取套图 id 前 8 位），并在
-  `BatchReport.warnings` 记一条 `name-collision`。名字不冲突时输出路径与旧版完全一致，
-  因此续跑不受影响。
+  `wood_preview.png` 与 `wood_preview_2.png`，并在 `BatchReport.warnings` 记一条
+  `name-collision`；序号被占满到 999 之后才退回套图 id 前 8 位。名字不冲突时输出路径与旧版
+  完全一致，因此续跑不受影响。
 - 单套失败只记录 `BatchItemResult{ok=false, error}`，不中断其余任务；失败永不影响其余条目。
 - 目标文件存在**且形态完整**则跳过：PNG 会校验 8 字节签名，写盘先落临时文件再 rename，
   因此崩溃不会留下"看似存在、其实截断"的缓存。

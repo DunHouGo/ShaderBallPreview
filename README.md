@@ -181,13 +181,19 @@ Samples/plank_flooring_04 示例素材
 
 | 面板 | 内容 |
 |------|------|
-| 材质套图 | 目录输入、扫描、浏览、套图下拉、绑定明细（角色 / 文件 / 打包通道） |
+| 材质套图 | 目录输入、异步扫描（可取消、可排队）、按名称/目录筛选、选择目录、选择图片（或把文件夹/图片拖进窗口）、绑定明细（角色 / 文件 / 打包通道） |
 | 灯光 | 主光方位、仰角、强度、尺寸、颜色；补光强度与颜色；轮廓光；平坦环境 |
 | 环境 | 等距柱状 HDR/EXR 贴图、强度、绕 Y 旋转（留空 = 解析式影棚） |
 | 背景与相机 | 透明/纯色、背景色、曝光、色调映射、相机方位/俯仰/距离/视野 |
 | 材质响应 | UV 平铺、法线强度、置换强度 |
+| 批量渲染 | 输出位置（集中目录 / 每套同目录）、格式、命名模板、渲染全部 N 套、导出当前套、进度与取消 |
 | 预设（外观） | 三处来源的预设下拉、保存 / 应用 / 删除 / 导入 / 导出、同目录 `preset.json` 自动套用 |
 | 输出与后端 | 宽、高、采样、Metal/CPU、导出 PNG / EXR |
+
+批量预览默认命名 `{set_name}_preview{ext}`，可改成 `{set_name}_{profile}`、`{set_name}_thumbnail`
+之类；模板支持 `{set_name} {profile} {w} {h} {tag} {git_sha} {stamp} {ext}`，命令行对应 `--beside`。
+输出位置二选一：集中到一个目录，或写在每套图自己的目录里（`.pbr.json` 旁）。同名时按序号退让成
+`wood_preview_2.png`——只有真撞名才加后缀，所以没撞名的路径与 `skip_existing` 的续跑行为都不变。
 
 预设把「全部可调参数 + 名称/描述/作者/时间」存成一个 JSON，可保存复用、导出给别人、或跟着贴图目录走：
 
@@ -251,6 +257,9 @@ sbp render examples/plank_flooring_04 --out renders/g.png --json
 
 # 直接用已识别的配置渲染，跳过一次识别
 sbp render examples/plank_flooring_04/textures/plank_flooring_04.pbr.json --out renders/h.png
+
+# 整库出缩略图：每套一张 wood_preview.png，写在各自 .pbr.json 旁边
+sbp batch examples --beside --width 256 --height 256 --spp 8
 ```
 
 几个容易误解的点：
@@ -280,8 +289,8 @@ sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
 | `--stop-on-error` | 关 | 首个失败后停止调度，未开始的任务记为 `Cancelled` |
 
 - 单套失败不影响其余；每次都保证"一套一条结果"，`--json` 里有逐项明细。
-- **同名套图不会互相覆盖**：不同子目录都叫 `wood` 时，输出为 `wood_512x512.png` 与
-  `wood_512x512_7f3b892f.png`，并记一条 `name-collision` 警告。名字不冲突时路径与旧版一致，续跑不受影响。
+- **同名套图不会互相覆盖**：不同子目录都叫 `wood` 时，输出为 `wood_preview.png` 与
+  `wood_preview_2.png`，并记一条 `name-collision` 警告。名字不冲突时路径与旧版一致，续跑不受影响。
 - 续跑：目标文件存在且**形态完整**（PNG 会校验签名）才跳过；写盘是"临时文件 + rename"，崩溃不会留下半张图。
 - 实测（Apple M4）：1000 套 512²/16spp、4 worker，**10.4 s（96 图/s）**，峰值 RSS 43 MB；第二次运行 1000/1000 全跳过。
 - 自己压测：`python3 tools/bench_batch.py --sets 1000 --keep`。
