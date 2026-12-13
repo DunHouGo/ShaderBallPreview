@@ -35,6 +35,10 @@ namespace sbp {
 /// (`{set_name}.png` where the set name came from a CJK folder).
 [[nodiscard]] std::string utf8_to_native(const std::string& utf8);
 
+/// Directory of this executable, in UTF-8. Bundled resources live here even
+/// when a shortcut or a shell starts the program in another directory.
+[[nodiscard]] std::string executable_directory();
+
 /// The process command line as UTF-8 arguments.
 ///
 /// `main(int, char**)` receives argv in the ANSI code page on Windows, so a

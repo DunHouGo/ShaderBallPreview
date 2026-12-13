@@ -26,7 +26,7 @@ void check(bool condition, const char* what) {
 
 int main() {
     const auto info = sbp::version_info();
-    check(!info.version.empty(), "version string is non-empty");
+    check(info.version == SBP_EXPECTED_VERSION, "version matches the CMake project version");
     check(info.version == sbp::kVersion, "version matches compile-time constant");
 
     const sbp::Result<int> good{42};

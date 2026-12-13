@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.25)
 project(ShaderBallPreview
     VERSION 0.0.1
     DESCRIPTION "Lightweight GPU shader-ball preview generator for PBR texture sets"
-    HOMEPAGE_URL "https://github.com/example/ShaderBallPreview"
+    HOMEPAGE_URL "https://github.com/DunHouGo/ShaderBallPreview"
     LANGUAGES CXX C)
 
 # ---------------------------------------------------------------- global config
@@ -19,19 +19,27 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
+configure_file(cmake/version.hpp.in "${PROJECT_BINARY_DIR}/include/sbp/version.hpp" @ONLY)
 
 option(SBP_BUILD_CLI      "Build the sbp command-line tool"      ON)
 option(SBP_BUILD_PYTHON   "Build the pybind11 Python module"     OFF)
 option(SBP_BUILD_MCP      "Build the MCP stdio server"           OFF)
 option(SBP_BUILD_TESTS    "Build unit and integration tests"      ON)
-if(APPLE)
-    option(SBP_BUILD_GUI  "Build the interactive lighting editor (Dear ImGui)" ON)
-else()
-    option(SBP_BUILD_GUI  "Build the interactive lighting editor (Dear ImGui)" ON)
-endif()
+option(SBP_BUILD_GUI      "Build the interactive lighting editor (macOS/Windows)" ON)
 option(SBP_BUILD_BENCH    "Build micro benchmarks"                OFF)
-option(SBP_ENABLE_VULKAN  "Enable the Vulkan/MoltenVK backend"    OFF)
-option(SBP_WITH_EXR       "Decode EXR textures when OpenEXR is found" ON)
+option(SBP_WITH_EXR       "Enable additional EXR decoding when OpenEXR is found" ON)
+option(SBP_PACKAGE_PORTABLE "Enable the self-contained CLI/GUI ZIP package" OFF)
+if(SBP_PACKAGE_PORTABLE)
+    if(SBP_WITH_EXR OR NOT SBP_BUILD_CLI OR NOT SBP_BUILD_GUI OR NOT (APPLE OR WIN32))
+        message(FATAL_ERROR "Portable packaging needs macOS/Windows, CLI and GUI enabled, and -DSBP_WITH_EXR=OFF")
+    endif()
+    if(WIN32)
+        if(NOT MSVC)
+            message(FATAL_ERROR "Portable Windows packaging requires an MSVC-compatible compiler")
+        endif()
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+endif()
 if(APPLE)
     option(SBP_ENABLE_METAL "Build the Metal compute backend (Apple GPUs)" ON)
 else()
@@ -64,7 +72,7 @@ message(STATUS "${PROJECT_NAME}: git sha = ${SBP_GIT_SHA}")
 # ---------------------------------------------------------------- optional EXR
 # OpenEXR is the only decoder that handles DWAA/DWAB, which is what Poly Haven and
 # most DCC exports use for normal/roughness/displacement maps. It is optional:
-# without it the tool still builds, and EXR bindings are reported unreadable.
+# without it the built-in TinyEXR decoder still handles ZIP/PIZ and uncompressed files.
 set(SBP_EXR_SOURCES "")
 set(SBP_HAVE_OPENEXR OFF)
 if(SBP_WITH_EXR)
@@ -77,7 +85,7 @@ if(SBP_WITH_EXR)
         list(APPEND SBP_EXR_SOURCES src/render/exr_io.cpp)
         message(STATUS "EXR decoding: enabled (OpenEXR ${OpenEXR_VERSION})")
     else()
-        message(STATUS "EXR decoding: disabled (OpenEXR not found; see docs/USAGE.md)")
+        message(STATUS "EXR decoding: TinyEXR only (OpenEXR not found; see docs/USAGE.md)")
     endif()
 endif()
 
@@ -245,6 +253,7 @@ add_library(sbp_core STATIC
 
 target_include_directories(sbp_core
     PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+           $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>
            $<INSTALL_INTERFACE:include>
     PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
 
@@ -416,4 +425,8 @@ endif()
 # ---------------------------------------------------------------- mcp
 if(SBP_BUILD_MCP)
     add_subdirectory(src/mcp)
+endif()
+
+if(SBP_PACKAGE_PORTABLE)
+    include(PackagePortable)
 endif()

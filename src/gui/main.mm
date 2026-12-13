@@ -18,7 +18,6 @@
 #import <MetalKit/MetalKit.h>
 
 #include <execinfo.h>
-#include <mach-o/dyld.h>
 #include <csignal>
 
 #include <algorithm>
@@ -43,6 +42,7 @@
 #include "theme.hpp"
 
 #include "sbp/api.hpp"
+#include "sbp/core/paths.hpp"
 #include "sbp/render/preset.hpp"
 #include "sbp/render/settings_io.hpp"
 
@@ -92,9 +92,7 @@ std::string g_initial_preset;
 
 const char* L(const char* chinese, const char* english) { return g_cjk ? chinese : english; }
 
-// Defined further down; the preset helpers need the executable location before
-// the AppKit shell is compiled.
-std::string executable_directory();
+using sbp::executable_directory;
 
 float srgb_to_linear(float c) {
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
@@ -1549,24 +1547,11 @@ void draw_app(AppState& state) {
     draw_help(state);
 }
 
-/// Directory that holds the running executable, so a copied/packaged build can
-/// find its bundled samples without relying on the current working directory.
-std::string executable_directory() {
-    char raw[4096];
-    std::uint32_t size = sizeof(raw);
-    if (_NSGetExecutablePath(raw, &size) == 0) {
-        std::error_code ec;
-        const fs::path resolved = fs::weakly_canonical(fs::path(raw), ec);
-        return (ec ? fs::path(raw) : resolved).parent_path().string();
-    }
-    std::error_code ec;
-    return fs::current_path(ec).string();
-}
-
 std::string resolve_default_library() {
     std::error_code ec;
     const fs::path exe = executable_directory();
     const std::vector<fs::path> candidates = {
+        exe / "examples" / "plank_flooring_04",
         fs::current_path(ec) / "examples" / "plank_flooring_04",
         exe / "Samples" / "plank_flooring_04",
         exe / ".." / "Samples" / "plank_flooring_04",
@@ -1588,6 +1573,7 @@ std::string envmap_directory() {
     std::error_code ec;
     const fs::path exe = executable_directory();
     const std::vector<fs::path> candidates = {
+        exe / "assets" / "envmaps",
         fs::current_path(ec) / "assets" / "envmaps",
         exe / "envmaps",
         exe / ".." / "assets" / "envmaps",

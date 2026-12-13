@@ -5,6 +5,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <cstdint>
+#include <mach-o/dyld.h>
 #endif
 
 namespace sbp {
@@ -30,6 +33,32 @@ std::filesystem::path path_from_utf8(const std::string& utf8) {
 }
 
 std::string utf8_to_native(const std::string& utf8) { return path_from_utf8(utf8).string(); }
+
+std::string executable_directory() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+#if defined(_WIN32)
+    std::wstring path(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length > 0 && length < path.size()) {
+        path.resize(length);
+        return path_utf8(fs::path(path).parent_path());
+    }
+#elif defined(__APPLE__)
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::vector<char> raw(size);
+    if (_NSGetExecutablePath(raw.data(), &size) == 0) {
+        const fs::path path(raw.data());
+        const auto resolved = fs::weakly_canonical(path, ec);
+        return path_utf8((ec ? path : resolved).parent_path());
+    }
+#elif defined(__linux__)
+    const auto path = fs::read_symlink("/proc/self/exe", ec);
+    if (!ec) return path_utf8(path.parent_path());
+#endif
+    return path_utf8(fs::current_path(ec));
+}
 
 #if defined(_WIN32)
 namespace {

@@ -1,0 +1,59 @@
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: ${{ matrix.os }} portable ZIP
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            portable: macos-portable
+            platform: macos-arm64
+          - os: windows-2022
+            portable: windows-msvc-portable
+            platform: windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Ninja (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ninja -y --no-progress
+
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Package and render from the extracted ZIP
+        run: cmake --workflow --preset ${{ matrix.portable }}
+
+      - name: Upload ZIP to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        shell: bash
+        run: |
+          archive="out/packages/ShaderBallPreview-${RELEASE_TAG#v}-${{ matrix.platform }}.zip"
+          if [[ ! -f "$archive" ]]; then
+            echo "Expected $archive for release $RELEASE_TAG. Check the CMake version and architecture." >&2
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" "$archive" --clobber

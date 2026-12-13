@@ -110,7 +110,7 @@ static float linear_to_srgb(float c) {
     return c <= 0.0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
 }
 
-static std::string executable_directory();
+using sbp::executable_directory;
 
 static std::string material_key(const sbp::MaterialSet& material, const std::string& envmap) {
     std::string key = material.id;
@@ -559,14 +559,6 @@ struct AppState {
 // Platform helpers (Windows counterparts of main.mm macOS helpers)
 // ---------------------------------------------------------------------------
 
-static std::string executable_directory() {
-    wchar_t buffer[2048];
-    const DWORD n = GetModuleFileNameW(nullptr, buffer, 2048);
-    if (n == 0 || n >= 2048) return {};
-    fs::path p(buffer);
-    return sbp::path_utf8(p.parent_path());
-}
-
 static std::string resolve_default_library() {
     const fs::path exe = fs_path(executable_directory());
     if (exe.empty()) return {};
@@ -581,8 +573,9 @@ static std::string envmap_directory() {
     if (exe.empty()) return {};
     const fs::path candidate = exe / "assets" / "envmaps";
     std::error_code ec;
-    if (fs::exists(candidate, ec)) return sbp::path_utf8(candidate);
-    return {};
+    if (fs::is_directory(candidate, ec)) return sbp::path_utf8(candidate);
+    const auto checkout = fs::current_path(ec) / "assets" / "envmaps";
+    return fs::is_directory(checkout, ec) ? sbp::path_utf8(checkout) : std::string{};
 }
 
 static void collect_envmaps(AppState& state) {

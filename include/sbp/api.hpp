@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-/// Public C++ facade. This is the only header a third-party consumer needs.
-/// The same surface is mirrored 1:1 by the Python binding and the MCP tools,
-/// so behaviour cannot drift between the three entry points.
+/// Public C++ facade shared by the CLI and desktop applications.
 
 #include <string>
 #include <vector>
@@ -15,10 +13,10 @@
 #include "sbp/pbr/material.hpp"
 #include "sbp/pbr/serializer.hpp"
 #include "sbp/render/backend.hpp"
+#include "sbp/version.hpp"
 
 namespace sbp {
 
-inline constexpr const char* kVersion = "0.0.1";
 inline constexpr const char* kProjectName = "ShaderBallPreview";
 
 struct VersionInfo {
@@ -29,15 +27,15 @@ struct VersionInfo {
 
 [[nodiscard]] VersionInfo version_info();
 
-/// Detect material sets under `root` (no rendering). Exposed as MCP `detect_materials`.
+/// Detect material sets under `root` (no rendering).
 [[nodiscard]] Result<DetectReport> detect_folder(const std::string& root,
                                                  const DetectOptions& options = {});
 
-/// Render a single material to `output_path`. Exposed as MCP `render_preview`.
+/// Render a single material to `output_path`.
 [[nodiscard]] Result<PreviewResult> render_preview(const PreviewRequest& request,
                                                    const BackendSelection& backend = {});
 
-/// Batch render. Exposed as MCP `batch_render` and Python `sbp.render_many`.
+/// Render a batch of material sets.
 [[nodiscard]] Result<BatchReport> run_batch(const BatchSpec& spec,
                                             const ProgressCallback& on_progress = {});
 

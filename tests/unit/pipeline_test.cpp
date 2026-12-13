@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "material_textures.hpp"
 #include "sbp/api.hpp"
 #include "sbp/render/image_io.hpp"
 #include "test_scratch.hpp"
@@ -28,6 +29,9 @@ constexpr const char* kGpuLabel = "Metal";
 #elif defined(SBP_HAVE_D3D12)
 constexpr const char* kGpuBackend = "d3d12";
 constexpr const char* kGpuLabel = "D3D12";
+#else
+constexpr const char* kGpuBackend = "";
+constexpr const char* kGpuLabel = "GPU";
 #endif
 
 int g_failures = 0;
@@ -72,7 +76,7 @@ bool read_file(const fs::path& path, std::vector<std::uint8_t>& out) {
 
 /// PSNR between an 8-bit RGBA render and a decoded reference image (alpha excluded).
 double psnr_rgba8(const std::vector<std::uint8_t>& pixels, const sbp::Texture2D& reference) {
-    if (reference.width * reference.height * 4u != pixels.size()) return 0.0;
+    if (reference.data.size() != pixels.size() || pixels.empty()) return 0.0;
     double sum_sq = 0.0;
     std::size_t samples = 0;
     for (std::size_t i = 0; i < pixels.size(); ++i) {
@@ -98,6 +102,7 @@ int main() {
     check(report.ok(), "detect_folder succeeds on examples/plank_flooring_04");
     if (!report.ok()) return 1;
     check(report.value().sets.size() == 1, "exactly one material set is detected");
+    if (report.value().sets.empty()) return 1;
 
     const sbp::MaterialSet& set = report.value().sets.front();
     check(set.name == "plank_flooring_04", "set name strips map + resolution tokens");
@@ -117,6 +122,26 @@ int main() {
         if (binding.channel_mask != 0xF) ++packed_bindings;
     }
     check(packed_bindings >= 3, "ARM map expands into three channel bindings");
+
+    // Detection lists both candidates. Check the slots the shader actually gets.
+    {
+        sbp::MaterialTextures textures;
+        std::string error;
+        check(sbp::resolve_material_textures(set, textures, error), "example textures resolve");
+        check(textures.base.valid() && textures.height.valid() && textures.metallic.valid() &&
+                  textures.ao.valid() && textures.roughness.valid(),
+              "base, height, metallic, AO and roughness are available");
+#if defined(SBP_HAVE_OPENEXR)
+        check(textures.failed == 0 && textures.normal.valid(), "OpenEXR decodes the DWAA normal");
+        check(textures.roughness.channel == -1 && textures.roughness.tex != textures.metallic.tex,
+              "dedicated DWAA roughness takes priority over ARM");
+#else
+        check(textures.failed == 2 && !textures.normal.valid(),
+              "only the two DWAA maps fail without OpenEXR");
+        check(textures.roughness.channel == 1 && textures.roughness.tex == textures.metallic.tex,
+              "roughness falls back to the green channel of the ARM texture");
+#endif
+    }
 
     // ---- sidecar roundtrip
     const fs::path tmp = scratch_dir("sbp_pipeline_test");
@@ -176,6 +201,9 @@ int main() {
             check(!unreadable, "EXR maps decode when built with OpenEXR");
             check(!resolved_has_bump_fallback(first.value().stats.warnings),
                   "no displacement-bump fallback is needed for normals");
+#else
+            check(resolved_has_bump_fallback(first.value().stats.warnings),
+                  "the DWAA sample falls back to displacement without OpenEXR");
 #endif
 
             bool has_non_background = false;
@@ -245,12 +273,14 @@ int main() {
         cpu_selection.preference = {"cpu"};
         sbp::BackendSelection gpu_selection;
         gpu_selection.preference = {kGpuBackend};
+        gpu_selection.allow_cpu_fallback = false;
 
         // PSNR helper over RGB (alpha excluded).
         auto rgb_psnr = [](const auto& a, const auto& b) {
+            if (a.size() != b.size() || a.empty()) return 0.0;
             double sum_sq = 0.0;
             std::size_t samples = 0;
-            for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+            for (std::size_t i = 0; i < a.size(); ++i) {
                 if (i % 4 == 3) continue;
                 const double d = static_cast<double>(a[i]) - static_cast<double>(b[i]);
                 sum_sq += d * d;
@@ -324,6 +354,7 @@ int main() {
             if (fs::exists(env_path)) {
                 sbp::RenderSettings env_settings = settings;
                 env_settings.lighting.envmap_path = env_path;
+                env_settings.lighting.env_intensity = 1.0f;
                 env_settings.lighting.env_rotation_deg = 25.0f;
                 check(cpu_backend.value()->prepare(set, env_settings).ok(),
                       "CPU prepares with an equirect environment");
@@ -333,18 +364,12 @@ int main() {
                 auto env_gpu = gpu_backend.value()->render(env_settings);
                 check(env_cpu.ok() && env_gpu.ok(), "both backends render with the environment");
                 if (env_cpu.ok() && env_gpu.ok()) {
-                    const auto& a = env_cpu.value().image.pixels;
-                    const auto& b = env_gpu.value().image.pixels;
-                    double sum_sq = 0.0;
-                    std::size_t samples = 0;
-                    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
-                        if (i % 4 == 3) continue;
-                        const double d = static_cast<double>(a[i]) - static_cast<double>(b[i]);
-                        sum_sq += d * d;
-                        ++samples;
+                    if (cpu_image.ok()) {
+                        check(env_cpu.value().image.pixels != cpu_image.value().image.pixels,
+                              "the environment map changes the reference image");
                     }
-                    const double mse = samples > 0 ? sum_sq / static_cast<double>(samples) : 1.0;
-                    const double psnr = mse <= 1e-9 ? 99.0 : 10.0 * std::log10(65025.0 / mse);
+                    const double psnr = rgb_psnr(env_cpu.value().image.pixels,
+                                                 env_gpu.value().image.pixels);
                     char buffer[128];
                     std::snprintf(buffer, sizeof(buffer),
                                   "environment mode matches across backends (PSNR %.1f dB >= 35)",
@@ -410,15 +435,10 @@ int main() {
     {
         const fs::path golden_path =
             fs::path(SBP_REPO_DIR) / "tests" / "data" / "golden" / "cpu_plank_128_8.png";
-#if defined(_WIN32)
-        // The golden was rendered on macOS; a cross-platform golden baseline is
-        // part of M5. Skipping here keeps the Windows job honest instead of red.
-        std::printf("skip : golden image check is macOS-only until M5\n");
-#else
         sbp::Texture2D golden;
         std::string golden_error;
         if (!golden.load(golden_path.string(), sbp::ColorSpace::Raw, golden_error)) {
-            std::printf("skip : golden image missing (%s)\n", golden_error.c_str());
+            check(false, "cannot load CPU reference image: " + golden_error);
         } else {
             sbp::RenderSettings settings;
             settings.width = 128;
@@ -426,30 +446,27 @@ int main() {
             settings.spp = 8;
             settings.background = sbp::BgMode::Solid;
 
-            sbp::BackendSelection selection;
-            selection.preference = {"cpu"};
             sbp::PreviewRequest request;
             request.material = set;
             request.settings = settings;
-            request.output_path = (fs::path(SBP_REPO_DIR) / "out" / "test_golden_render.png").string();
+            request.output_path = (tmp / "test_golden_render.png").string();
             auto result = sbp::render_preview(request, selection);
             auto again = sbp::render_preview(request, selection);
+            check(result.ok() && again.ok(), "both golden renders succeed");
             if (result.ok() && again.ok()) {
                 check(result.value().image.pixels == again.value().image.pixels,
                       "golden render is stable in-process");
-            }
-            if (!result.ok()) {
-                check(false, "golden render succeeds");
-            } else {
+                check(golden.width == 128 && golden.height == 128 &&
+                          result.value().image.width == 128 && result.value().image.height == 128,
+                      "CPU render and reference are both 128x128");
                 const double psnr = psnr_rgba8(result.value().image.pixels, golden);
                 char buffer[160];
                 std::snprintf(buffer, sizeof(buffer),
-                              "CPU render matches golden cpu_plank_128_8.png (PSNR %.1f dB >= 40)",
+                              "CPU render matches golden cpu_plank_128_8.png (PSNR %.2f dB >= 40)",
                               psnr);
                 check(psnr >= 40.0, buffer);
             }
         }
-#endif
     }
 
     int exit_code = 0;

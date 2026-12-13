@@ -20,6 +20,16 @@
       }
     },
     {
+      "name": "portable",
+      "hidden": true,
+      "cacheVariables": {
+        "SBP_BUILD_GUI": "ON",
+        "SBP_BUILD_TESTS": "OFF",
+        "SBP_WITH_EXR": "OFF",
+        "SBP_PACKAGE_PORTABLE": "ON"
+      }
+    },
+    {
       "name": "macos-debug",
       "displayName": "macOS Debug (Ninja)",
       "inherits": "base",
@@ -31,7 +41,6 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
-        "SBP_ENABLE_VULKAN": "ON",
         "SBP_ENABLE_METAL": "ON"
       }
     },
@@ -47,8 +56,15 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
-        "SBP_ENABLE_VULKAN": "ON",
         "SBP_ENABLE_METAL": "ON"
+      }
+    },
+    {
+      "name": "macos-portable",
+      "displayName": "macOS portable ZIP (Apple Silicon)",
+      "inherits": ["portable", "macos-release"],
+      "cacheVariables": {
+        "CMAKE_OSX_ARCHITECTURES": "arm64"
       }
     },
     {
@@ -77,7 +93,6 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "SBP_ENABLE_VULKAN": "ON",
         "SBP_ENABLE_D3D12": "ON"
       }
     },
@@ -92,9 +107,13 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "SBP_ENABLE_VULKAN": "ON",
         "SBP_ENABLE_D3D12": "ON"
       }
+    },
+    {
+      "name": "windows-msvc-portable",
+      "displayName": "Windows portable ZIP (MSVC + Ninja)",
+      "inherits": ["portable", "windows-msvc-release"]
     },
     {
       "name": "bench",
@@ -141,6 +160,14 @@
       "configurePreset": "windows-msvc-release"
     },
     {
+      "name": "macos-portable",
+      "configurePreset": "macos-portable"
+    },
+    {
+      "name": "windows-msvc-portable",
+      "configurePreset": "windows-msvc-portable"
+    },
+    {
       "name": "bench",
       "configurePreset": "bench"
     },
@@ -172,6 +199,16 @@
       }
     }
   ],
+  "packagePresets": [
+    {
+      "name": "macos-portable",
+      "configurePreset": "macos-portable"
+    },
+    {
+      "name": "windows-msvc-portable",
+      "configurePreset": "windows-msvc-portable"
+    }
+  ],
   "workflowPresets": [
     {
       "name": "windows-msvc-release",
@@ -179,6 +216,22 @@
         { "type": "configure", "name": "windows-msvc-release" },
         { "type": "build", "name": "windows-msvc-release" },
         { "type": "test", "name": "windows-msvc-release" }
+      ]
+    },
+    {
+      "name": "macos-portable",
+      "steps": [
+        { "type": "configure", "name": "macos-portable" },
+        { "type": "build", "name": "macos-portable" },
+        { "type": "package", "name": "macos-portable" }
+      ]
+    },
+    {
+      "name": "windows-msvc-portable",
+      "steps": [
+        { "type": "configure", "name": "windows-msvc-portable" },
+        { "type": "build", "name": "windows-msvc-portable" },
+        { "type": "package", "name": "windows-msvc-portable" }
       ]
     }
   ]

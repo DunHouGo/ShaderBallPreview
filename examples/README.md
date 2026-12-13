@@ -2,6 +2,8 @@
 
 一套真实的 Poly Haven 木地板贴图（1K，CC0 授权），用于验证「命名识别 → 材质球预览」的完整链路。
 
+下列目录树对应源码仓库。[便携包](../docs/PORTABLE.md)只包含其中六张贴图。首次运行可加 `--no-cache`，直接扫描贴图并保持示例目录不变。
+
 ```
 examples/plank_flooring_04/
 ├── textures/
@@ -19,21 +21,21 @@ examples/plank_flooring_04/
 ## 1. 识别
 
 ```bash
-sbp detect examples/plank_flooring_04
+sbp detect examples/plank_flooring_04 --no-cache
 ```
 
 预期输出：
 
 ```
-plank_flooring_04  [generic]  conf=1.00  MetallicRoughness
-    BaseColor          plank_flooring_04_diff_1k.jpg   Srgb    1.00  alias:diff
-    Metallic           plank_flooring_04_arm_1k.jpg    Linear  0.95  alias:arm
-    Roughness          plank_flooring_04_rough_1k.exr  Linear  1.00  alias:rough
-    Roughness          plank_flooring_04_arm_1k.jpg    Linear  0.95  alias:arm
-    Normal             plank_flooring_04_nor_gl_1k.exr Raw     1.00  alias:norgl
-    Height             plank_flooring_04_disp_1k.png   Raw     1.00  alias:disp
-    AmbientOcclusion   plank_flooring_04_ao_1k.jpg     Linear  1.00  alias:ao
-    AmbientOcclusion   plank_flooring_04_arm_1k.jpg    Linear  0.95  alias:arm
+plank_flooring_04  conf=1.00  MetallicRoughness
+    BaseColor          plank_flooring_04_diff_1k.jpg   Srgb    1.00  keyword:diff
+    Metallic           plank_flooring_04_arm_1k.jpg    Linear  0.95  keyword:arm
+    Roughness          plank_flooring_04_rough_1k.exr  Linear  1.00  keyword:rough
+    Roughness          plank_flooring_04_arm_1k.jpg    Linear  0.95  keyword:arm
+    Normal             plank_flooring_04_nor_gl_1k.exr Raw     1.00  keyword:norgl
+    Height             plank_flooring_04_disp_1k.png   Raw     1.00  keyword:disp
+    AmbientOcclusion   plank_flooring_04_ao_1k.jpg     Linear  1.00  keyword:ao
+    AmbientOcclusion   plank_flooring_04_arm_1k.jpg    Linear  0.95  keyword:arm
 
 1 set(s) from 6 file(s); sidecar hits=0, 20.04 ms
 ```
@@ -43,7 +45,7 @@ plank_flooring_04  [generic]  conf=1.00  MetallicRoughness
 - 分辨率 token（`1k`）在匹配前已被剥离，因此 `diff_1k` 与 `diff_4k` 会归入同一套，不会裂成两套。
 - `arm` 命中打包图规则，展开为 AO / Roughness / Metallic 三条通道绑定（R/G/B）。
 - 同一角色同时存在专用图与打包图时，专用图排在前（`rough.exr` 优先于 `arm.G`），渲染器按顺序取第一个可读的贴图。
-- 第一次运行写出 `textures/plank_flooring_04.pbr.json`；再次运行命中侧车，耗时从约 20 ms 降到约 0.7 ms。
+- 去掉 `--no-cache` 后，程序会在需要时写出 `textures/plank_flooring_04.pbr.json`，后续扫描可以复用它。
 
 ## 2. 渲染与背景
 
@@ -71,21 +73,7 @@ Windows 上 RTX 4080（Direct3D 12 后端）**≈ 5 ms**；CPU 参考实现约 5
 
 ## 3. 灯光 / 环境参数
 
-| 参数 | 默认 | 作用 |
-|------|------|------|
-| `--key-azimuth` | 40 | 主光方位角（度，0=+X，90=+Z） |
-| `--key-elevation` | 35 | 主光仰角（度，-90..90） |
-| `--key-intensity` | 1.5 | 主光强度（对应参考查看器的 lightIntensity，0..10） |
-| `--fill-intensity` | 0.3 | 冷色补光强度（对应 ambientIntensity，0..2） |
-| `--env-intensity` | 1.0 | 环境光（软箱）整体倍率 |
-| `--env-rotation` | 0 | 环境与软箱绕 Y 轴旋转（度） |
-| `--tiling` | 2 | UV 重复次数（参考查看器的 1x/2x/4x/8x） |
-| `--exposure` | 0 | 曝光（档） |
-| `--tonemap` | aces | aces / agx / reinhard / linear |
-| `--bg` | transparent | transparent / solid |
-| `--camera-yaw` / `--camera-pitch` / `--distance` | 0 / 9 / 1.0 | 相机环绕与取景 |
-
-三种典型布光（`run_plank_flooring.sh` 会全部生成）：
+下面三条命令展示不同布光效果。各参数的默认值见[使用手册](../docs/USAGE.md#灯光)或 `sbp --help`。也可以在仓库中运行[示例脚本](run_plank_flooring.sh)生成一组对比图。
 
 ```bash
 # 低照度：压暗主光、抬高曝光，看暗部材质表现
@@ -114,12 +102,11 @@ sbp batch examples --out examples/out/batch --json
 
 ## 5. 本示例的解码情况
 
-1. **EXR 已可解码**（构建时启用 OpenEXR，默认开启）：
+1. **EXR**。构建时找到并启用 [OpenEXR](../docs/USAGE.md#启用-exr) 后，以下两张图可直接参与着色。
    - `nor_gl_1k.exr`（DWAA，RGB half）→ 法线图，实测 R/G 均值 0.502、B 均值 0.999，起伏约 ±0.07（平板木材特征）
    - `rough_1k.exr`（DWAA，Y half）→ 粗糙度，范围 0.22–0.80
-   
-   两者现在直接参与着色；`disp_1k.png`（16-bit）继续提供大尺度沟槽，与法线**叠加**。
-   未启用 OpenEXR 时会回退：Roughness ← `arm.G`，Normal ← 置换凹凸，并给出 `texture-unreadable` 警告。
+
+   `disp_1k.png`（16-bit）继续提供大尺度沟槽，与法线**叠加**。便携包仅使用 TinyEXR，遇到这两张图会给出 `texture-unreadable` 警告，并用 ARM 绿色通道提供粗糙度，用置换图生成凹凸。
 2. **GPU**：macOS 默认走 Metal 计算后端（Apple Silicon 512²/16spp ≈ 6 ms，纯色背景），无需窗口；`--backend cpu` 可切到参考实现做像素对比。Windows 走 Direct3D 12 计算后端（512²/16spp ≈ 5 ms），同样可用 `--backend cpu` 做对照。
 
 3. **法线约定**：`nor_gl` → `opengl`；若换成 `nor_dx`，侧车会记录 `directx`，渲染前自动翻转绿通道。

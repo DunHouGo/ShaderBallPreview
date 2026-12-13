@@ -1,43 +1,20 @@
 # 使用手册
 
-> 适用于 v0.0.1 当前实现：识别、侧车缓存、单图/批量渲染、灯光控制、macOS Metal GPU 后端、批量续跑均已可用。
-> Windows 平台走 Direct3D 12 计算后端（`--backend d3d12`），与 macOS 的 Metal 后端共用同一份参数块与着色数学；两者不可用时自动降级到 CPU。
+已下载 ZIP 的用户可从[便携包说明](PORTABLE.md)开始。下文假定 `sbp` 已在 `PATH` 中。在解压目录中运行命令时，Windows PowerShell 用 `.\sbp.exe`，macOS 用 `./sbp`。
 
 ---
 
 ## 1. 构建
 
-```bash
-cmake --preset macos-release          # 预设使用 Ninja；没有 Ninja 时见下
-cmake --build --preset macos-release
-ctest --test-dir out/build/macos-release --output-on-failure
-```
+Windows 和 macOS 的工具链、命令及测试步骤见[开发指南](../CONTRIBUTING.md)。构建产物位于 `out/build/<预设名>/bin/`。
 
-预设需要 Ninja（`brew install ninja`，或 `python3 -m pip install --user ninja` 后把
-`~/.local/bin` 加入 PATH）。无 Ninja 时：
+| 预设后缀 | 适用场景 | OpenEXR |
+| --- | --- | --- |
+| `-release` | CLI、图形编辑器和测试 | 安装了开发包且 CMake 找到时启用 |
+| `-lite` | 只需要精简 CLI | 关闭 |
+| `-portable` | [打包分发](RELEASING.md)，含 CLI、图形编辑器、素材和预设 | 关闭 |
 
-```bash
-cmake -S . -B out/verify -DCMAKE_BUILD_TYPE=Release -DSBP_WERROR=ON
-cmake --build out/verify -j
-```
-
-产物：`out/build/<preset>/bin/sbp`。
-
-两种产出形态：
-
-```bash
-cmake --preset macos-lite && cmake --build --preset macos-lite   # 683 KB（strip 后），0 个非系统 dylib
-cmake --preset macos-release && cmake --build --preset macos-release  # 1.1 MB + OpenEXR 6.7 MB（可选）
-```
-
-两种形态的差别只在 DWA 压缩的 EXR：内置 tinyexr（+miniz）覆盖 NONE/RLE/ZIP/ZIPS/PIZ/PXR24，
-因此精简版**不需要任何额外依赖**也能读常见 EXR；只有 DWAA/DWAB 需要 OpenEXR。
-遇到 DWA 且未启用 OpenEXR 时，该绑定给出 `texture-unreadable` 并回退（粗糙度取 `arm.G`、法线用置换凹凸），
-生成流程不中断。
-
-依赖形态：OpenEXR 以动态库链接（`@rpath`），此时若要分发二进制需随包带上
-`libOpenEXR*/libImath*`，或直接用 `-DSBP_WITH_EXR=OFF`（默认的精简版形态）。
-Metal 是系统框架，不产生分发字节。
+所有构建都内置 TinyEXR。读取 DWAA/DWAB 贴图需要[启用 OpenEXR](#启用-exr)。分发动态链接 OpenEXR 的构建时，还需提供相应的运行库及许可文本。
 
 ---
 
@@ -143,20 +120,20 @@ sbp render examples/plank_flooring_04 \
 
 | 选项 | 默认 | 对应参考查看器 |
 |------|------|----------------|
-| `--key-azimuth <deg>` | 40 | 主光方位角 |
-| `--key-elevation <deg>` | 35 | 主光仰角 |
-| `--key-intensity <f>` | 1.5 | 主光强度（0..10） |
-| `--key-color <hex>` | FFF5E6 | 主光色（按 sRGB 输入，内部转线性） |
-| `--key-size <deg>` | 3 | 主光发光面角半径：加宽高光与阴影半影 |
-| `--fill-intensity <f>` | 0.3 | 补光强度 |
-| `--fill-color <hex>` | B8CFF2 | 补光色 |
-| `--rim-intensity <f>` | 1.0 | 轮廓软箱强度（仅解析式环境） |
-| `--ambient <f>` | 0 | 平坦环境项，直接加到漫反射 |
+| `--key-azimuth <deg>` | -15 | 主光方位角 |
+| `--key-elevation <deg>` | 45 | 主光仰角 |
+| `--key-intensity <f>` | 1.8 | 主光强度（0..10） |
+| `--key-color <hex>` | FFFFFF | 主光色（按 sRGB 输入，内部转线性） |
+| `--key-size <deg>` | 30 | 主光角半径，控制高光与阴影半影的宽度 |
+| `--fill-intensity <f>` | 1.4 | 补光强度 |
+| `--fill-color <hex>` | D7E3EC | 补光色 |
+| `--rim-intensity <f>` | 0.4 | 轮廓软箱强度（仅解析式环境） |
+| `--ambient <f>` | 0.35 | 平坦环境项，直接加到漫反射 |
 | `--envmap <path>` | 空 | 等距柱状环境贴图（HDR/EXR/PNG），空则用解析式影棚 |
-| `--env-intensity <f>` | 1.0 | 环境总倍率 |
+| `--env-intensity <f>` | 0 | 环境总倍率，指定 `--envmap` 时默认升为 1.0 |
 | `--env-rotation <deg>` | 0 | 环境绕 Y 旋转（贴图与软箱同时旋转） |
-| `--exposure <stops>` | 0 | 曝光，`2^stops` 乘子 |
-| `--tonemap <name>` | aces | aces / agx / reinhard / linear |
+| `--exposure <stops>` | 1.4 | 曝光，`2^stops` 乘子 |
+| `--tonemap <name>` | agx | aces / agx / reinhard / linear |
 
 ### 光照模型：既不是面光源，也不是原生 HDR 管线
 
@@ -197,11 +174,11 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 
 | 选项 | 默认 | 说明 |
 |------|------|------|
-| `--tiling <f>` | 2.0 | UV 在球面上的重复次数 |
+| `--tiling <f>` | 3.0 | UV 在球面上的重复次数 |
 | `--normal-strength <f>` | 1.0 | 法线图强度，0 关闭 |
-| `--height-strength <f>` | 0.35 | 置换图转凹凸的强度；与法线图**叠加**而非替代（0 关闭） |
+| `--height-strength <f>` | 0.15 | 置换图转凹凸的强度，与法线图叠加（0 关闭） |
 | `--bg transparent｜solid` | transparent | 背景模式；默认输出透明底（alpha） |
-| `--bg-color <hex>` | 17191D | 纯色背景，按 **sRGB 十六进制**精确输出 |
+| `--bg-color <hex>` | 181818 | 纯色背景，按 **sRGB 十六进制**精确输出 |
 
 ### 相机
 
@@ -209,7 +186,7 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 |------|------|
 | `--camera-yaw <deg>` | 0 |
 | `--camera-pitch <deg>` | 8 |
-| `--distance <f>` | 1.0（1.0 = 球体约占画面 72%） |
+| `--distance <f>` | 0.85 |
 | `--fov <deg>` | 32 |
 
 ### 背景语义（重点）
@@ -228,7 +205,7 @@ sbp render examples/plank_flooring_04 --envmap my_studio.exr \
 
 | 选项 | 说明 |
 |------|------|
-| `--backend metal｜d3d12｜cpu` | 缺省按 `vulkan → metal → d3d12 → cpu` 探测；GPU 编译进来但初始化失败时自动降级 CPU 并记录原因 |
+| `--backend metal｜d3d12｜cpu` | 默认优先使用 macOS Metal 或 Windows Direct3D 12，GPU 不可用时自动回退到 CPU |
 | `--json` | 输出含 `stats.backend / device / cpu_ms / gpu_ms / fell_back / fallback_reason / warnings` |
 
 强制走 CPU（CI / 无显卡服务器）：
@@ -247,7 +224,7 @@ CPU 后端保留为参考实现与降级路径，两者共用同一套槽位解�
 
 | 场景 | Metal | CPU |
 |------|-------|-----|
-| 512² @16spp，纯色背景（默认） | **7.8 ms** | 29 ms（墙钟，含贴图解码） |
+| 512² @16spp，纯色背景 | **7.8 ms** | 29 ms（墙钟，含贴图解码） |
 | 512² @64spp | **17.9 ms**（M2 预算 120 ms） | — |
 | 1024² @32spp | **19.1 ms** | — |
 | Windows RTX 4080，512² @16spp（Direct3D 12） | **5.0 ms** | 47 ms |
@@ -264,7 +241,6 @@ CPU 后端保留为参考实现与降级路径，两者共用同一套槽位解�
 | 纹理改用 `RGBA16Float`（半精度） | 纹理带宽减半，24–33 → 17–27 ms |
 | 打包图复用一次采样（roughness/metallic 同源） | 每采样少一次双线性取样 |
 | 背景快速路径（中心光线判定无交点即跳过整个采样循环） | 纯色背景 17 → 5.8 ms |
-
 | 进程内共享 `MTLLibrary` / pipeline | 批量多 worker 只编译一次着色器 |
 
 批量场景下每个 worker 各持一个后端实例；单套 ~60–90 ms 中，贴图解码（EXR/JPEG）与上传占主要部分。
@@ -328,6 +304,8 @@ sbp batch <library> --beside --filename "{set_name}_thumbnail{ext}" --width 256 
 
 ## 6. GUI 编辑器（sbp-gui）
 
+Windows 用户可双击解压目录中的 `sbp-gui.exe`，或在 PowerShell 中执行 `.\sbp-gui.exe --library examples/plank_flooring_04`。以下命令以 macOS 源码构建为例，具体面板和诊断功能因平台而异。
+
 ```bash
 out/build/macos-release/bin/sbp-gui                        # 打开编辑器
 out/build/macos-release/bin/sbp-gui --library libs/ --backend cpu
@@ -351,7 +329,7 @@ out/build/macos-release/bin/sbp-gui --library libs/ --backend cpu
 | 项 | 说明 |
 |----|------|
 | 默认环境 | 打开即用随仓库/安装包附带的 `assets/envmaps/brown_photostudio_06_1k.hdr`（Poly Haven CC0）；下拉里选「解析式影棚（无贴图）」可回到纯灯光打光 |
-| 环境列表 | 下拉自动列出 `assets/envmaps`（打包后为 `<可执行文件目录>/envmaps`）里的 `.hdr/.exr/.png`，也可用「选择 HDR/EXR…」临时指任意文件 |
+| 环境列表 | 便携包从 `<可执行文件目录>/assets/envmaps` 加载 `.hdr` 和 `.exr`，macOS 还列出 `.png` |
 | 灯光颜色 | 用十六进制/取色器按 **sRGB** 编辑，内部转线性；背景色本身就是显示空间值 |
 | 预设 | 覆盖全部可调参数（除与本机相关的后端），可保存 / 应用 / 删除 / 导入 / 导出；详见下文「预设」 |
 | 导出 | 保存面板选择路径；导出任务在后台按全质量渲染后写盘，不阻塞界面 |
@@ -457,8 +435,7 @@ SBP_BACKTRACE=1 sbp-gui           # 段错误时把栈打到 stderr（无 crash 
 `queue / render / latency`（提交→可用）。Apple M4 实测：连续拖动时 latency
 **p50 5.7 ms、p95 6.6 ms**（640²/4spp 草稿），松手后全质量 768²/16spp 约 15–19 ms。
 
-**限制**：只做预览与调参，不含材质编辑/节点图；macOS 独占（Windows 无 GUI）；
-中文字形在运行时从系统 PingFang 加载（不分发字体文件），系统无中文字体时界面回退英文。
+编辑器用于预览和调参，不含节点编辑。界面需要图形设备和桌面会话，Windows 使用 Direct3D 12，macOS 使用 Metal。中文字形从系统字体加载。
 
 ---
 
@@ -480,7 +457,7 @@ sbp render path/to/set/textures/set.pbr.json --out preview.png
 |----|------|
 | 平台 | macOS 13+（arm64/x86_64，Metal）、Windows 10/11 x64（Direct3D 12） |
 | 读取 | PNG（8/16-bit）、JPEG、BMP、TGA、PSD、GIF、HDR、**TIFF**、EXR* |
-| 输出 | PNG、JPG、BMP、EXR |
+| 输出 | PNG、JPG、BMP、EXR、无损 WebP |
 | 暂不支持 | KTX2 |
 
 \* EXR 读取分两级：内置 tinyexr（默认编译，无额外依赖）覆盖 NONE/RLE/ZIP/ZIPS/PIZ/PXR24；
@@ -496,18 +473,24 @@ LZW 路径已用 macOS `sips`（libtiff）生成的大图交叉验证（覆盖 9
 
 ### 启用 EXR
 
+**macOS** 可通过 Homebrew 安装。也可用[源码构建脚本](../tools/build_openexr.sh)将依赖装到 `out/deps/openexr`。
+
 ```bash
-# 系统包（推荐）
-brew install openexr                       # macOS
-vcpkg install openexr:x64-windows          # Windows
-sudo apt install libopenexr-dev libimath-dev   # Debian/Ubuntu
-
-# 或从源码装到 out/deps/openexr（无包管理器时）
-./tools/build_openexr.sh
-
-# 然后重新配置即可看到：-- EXR decoding: enabled (OpenEXR 3.2.4)
-cmake --preset macos-release
+brew install openexr
+cmake --preset macos-release -DSBP_WITH_EXR=ON -DCMAKE_REQUIRE_FIND_PACKAGE_OpenEXR=ON
+cmake --build --preset macos-release
 ```
+
+**Windows** 使用支持经典模式的 vcpkg 时，在 x64 开发者 PowerShell 中将 `VCPKG_ROOT` 指向 vcpkg 根目录，再执行以下命令。使用独立构建目录可以避免复用未设置工具链的缓存。
+
+```powershell
+vcpkg install openexr:x64-windows
+cmake --preset windows-msvc-release -B out/build/windows-exr "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DSBP_WITH_EXR=ON -DCMAKE_REQUIRE_FIND_PACKAGE_OpenEXR=ON
+cmake --build out/build/windows-exr
+ctest --test-dir out/build/windows-exr --output-on-failure
+```
+
+配置输出中应出现 `EXR decoding: enabled (OpenEXR …)`。`CMAKE_REQUIRE_FIND_PACKAGE_OpenEXR=ON` 会让找不到依赖的配置直接失败。
 
 未启用时行为：DWAA/DWAB 的 EXR 绑定仍会被识别并写入侧车，渲染阶段给出 `texture-unreadable`
 警告并回退（粗糙度取 `arm.G`、法线用置换图做凹凸），生成流程不中断；ZIP/ZIPS/PIZ 类 EXR 仍可正常解码。

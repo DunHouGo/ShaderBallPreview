@@ -15,10 +15,11 @@ function(sbp_test name source)
 endfunction()
 
 sbp_test(sbp_tests unit/m0_smoke.cpp
-    SBP_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data")
+    SBP_EXPECTED_VERSION="${PROJECT_VERSION}")
 
 sbp_test(sbp_pipeline_tests unit/pipeline_test.cpp
     SBP_REPO_DIR="${PROJECT_SOURCE_DIR}")
+target_include_directories(sbp_pipeline_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/render")
 
 sbp_test(sbp_texture_tests unit/tiff_test.cpp
     SBP_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data")

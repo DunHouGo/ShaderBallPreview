@@ -14,11 +14,6 @@
 #include <string>
 #include <vector>
 
-#if defined(__APPLE__)
-#include <mach-o/dyld.h>
-#include <cstdint>
-#endif
-
 #include "nlohmann/json.hpp"
 #include "sbp/api.hpp"
 #include "sbp/core/paths.hpp"
@@ -52,8 +47,7 @@ void print_usage() {
         "\n"
         "PRESETS\n"
         "  --preset <name|file> Base look from a preset (flags below still override)\n"
-        "                       Searched: <exe>/Presets, <dir>/preset.json,\n"
-        "                       ~/Library/Application Support/ShaderBallPreview/presets\n"
+        "                       Search bundled, user and material presets (sbp presets)\n"
         "\n"
         "OUTPUT\n"
         "  --out <path>        Output file or directory (default: renders/)\n"
@@ -301,24 +295,6 @@ sbp::DetectOptions detect_options(const Args& args) {
     return options;
 }
 
-std::string executable_directory() {
-#if defined(__APPLE__)
-    char raw[4096];
-    std::uint32_t size = sizeof(raw);
-    if (_NSGetExecutablePath(raw, &size) == 0) {
-        std::error_code ec;
-        const fs::path resolved = fs::weakly_canonical(fs::path(raw), ec);
-        return (ec ? fs::path(raw) : resolved).parent_path().string();
-    }
-#elif defined(__linux__)
-    std::error_code ec;
-    const fs::path link = fs::read_symlink("/proc/self/exe", ec);
-    if (!ec) return link.parent_path().string();
-#endif
-    std::error_code ec;
-    return fs::current_path(ec).string();
-}
-
 std::string material_directory(const Args& args) {
     if (args.positional.empty()) return {};
     std::error_code ec;
@@ -330,7 +306,7 @@ std::vector<sbp::PresetRoot> preset_roots_for(const Args& args) {
     const std::string directory = material_directory(args);
     const std::vector<std::string> material_dirs =
         directory.empty() ? std::vector<std::string>{} : std::vector<std::string>{directory};
-    return sbp::preset_roots(executable_directory(), material_dirs);
+    return sbp::preset_roots(sbp::executable_directory(), material_dirs);
 }
 
 /// Preset first, then only the flags that were actually passed. Anything not on

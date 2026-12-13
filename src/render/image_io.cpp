@@ -76,7 +76,7 @@ bool Texture2D::load(const std::string& path, ColorSpace colorspace, std::string
 #else
         error = "EXR decode failed (" + tiny_error +
                 "); this build has no OpenEXR, which is required for DWAA/DWAB "
-                "(see docs/USAGE.md §7)";
+                "(see docs/USAGE.md §8)";
 #endif
         return false;
     }
