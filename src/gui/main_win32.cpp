@@ -834,6 +834,9 @@ static int set_containing_file(const std::vector<sbp::MaterialSet>& sets,
 // Applies a finished scan to the UI. Kept separate from the walk so the worker
 // thread never touches ImGui or the selection state.
 static void apply_scan_result(AppState& state, sbp::DetectReport report, const std::string& note) {
+    // A replacement library may have the same size but different matching rows.
+    state.filtered_sets.clear();
+    state.filtered_total = 0;
     if (report.sets.empty()) {
         state.sets.clear();
         state.set_index = -1;
