@@ -11,7 +11,9 @@ C++23 实现，产物是**单文件可执行体**：无安装器、无额外运�
 |---|---|
 | ![透明底](docs/images/plank_flooring_04_transparent.png) | ![纯色背景](docs/images/plank_flooring_04_preview.png) |
 
-图形编辑器（`sbp-gui`，拖动即时预览，松手 0.3 s 出全质量图；默认用随包的 studio HDRI 打光，浅色/深色跟随系统）：
+两张图使用同一套[木地板细节预设](examples/plank-detail.json)，只切换背景。预设加强了板缝的凹凸感，保留木纹和划痕。
+
+Windows 图形编辑器（`sbp-gui`）使用同一预设。
 
 ![GUI 编辑器](docs/images/gui_editor_studio.png)
 
@@ -95,14 +97,15 @@ strip -x out/build/macos-lite/bin/sbp
 两者差别只在 **DWAA/DWAB 压缩的 EXR**：精简版读不了，遇到时该绑定给出 `texture-unreadable`
 警告并回退（粗糙度取 `arm.G`、法线用置换图做凹凸）；ZIP/ZIPS/PIZ 等常见 EXR 两者都能读。
 
-Windows（MSVC，需在 "x64 Native Tools Command Prompt" 里执行；Ninja 若不在 `PATH` 就显式给出路径）：
+**Windows x64** 安装 Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开发」工作负载和 Windows SDK。可使用 VS 的 C++ CMake 工具提供的 CMake 和 Ninja。在普通 PowerShell 或 CMD 中运行以下命令。
 
-```bat
-cmake --preset windows-msvc-release -DCMAKE_MAKE_PROGRAM=C:\Qt\Tools\Ninja\ninja.exe
-cmake --build --preset windows-msvc-release
-::   产物：out\build\windows-msvc-release\bin\sbp.exe
-::   sbp backends  →  d3d12 / cpu
+```powershell
+.\tools\build-windows.bat
 ```
+
+脚本会加载 x64 开发环境，依次配置、编译和测试，任一步失败就停止。已在 x64 开发者终端中时，可直接执行 `cmake --workflow --preset windows-msvc-release`。
+
+测试通过后，运行 `.\out\build\windows-msvc-release\bin\sbp-gui.exe --library examples/plank_flooring_04 --preset examples/plank-detail.json` 打开上图中的木地板示例。
 
 Direct3D 12 后端在运行时用 `d3dcompiler_47.dll`（系统自带）编译 `shaders/hlsl/` 的内核，不需要
 Windows SDK 之外的运行时；设置 `SBP_ENABLE_D3D12=OFF` 可退回纯 CPU 构建。设

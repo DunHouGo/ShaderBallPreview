@@ -1,0 +1,29 @@
+{
+  "preset_version": 1,
+  "preset": {
+    "name": "Plank detail",
+    "description": "Wood grain and joint relief for the README background comparison"
+  },
+  "settings": {
+    "settings_version": 1,
+    "width": 768,
+    "height": 768,
+    "spp": 16,
+    "tonemap": "agx",
+    "exposure": 1.7,
+    "tiling": 2,
+    "height_strength": 1.2,
+    "normal_strength": 3,
+    "background": "solid",
+    "camera": { "pitch_deg": 22, "yaw_deg": 0, "distance_scale": 0.85, "fov_y_deg": 32 },
+    "lighting": {
+      "key_azimuth_deg": 25,
+      "key_elevation_deg": 40,
+      "key_intensity": 1.3,
+      "key_size_deg": 30,
+      "fill_intensity": 1,
+      "ambient": 0.55,
+      "env_intensity": 0
+    }
+  }
+}
