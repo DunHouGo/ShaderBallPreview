@@ -938,10 +938,9 @@ static void reap_scan(AppState& state) {
 // The walk itself happens on a worker thread — a library of a few thousand sets
 // takes seconds, and doing that inline froze the window.
 static void start_scan(AppState& state, const std::string& path, const std::string* focus_file) {
-    if (state.scan_running.load(std::memory_order_relaxed)) {
-        // One walk at a time. A request that arrives mid-scan is remembered and
-        // started by reap_scan once the current result has been applied —
-        // dropping it silently made "open image" look broken on a cold start.
+    if (state.scan_thread.joinable()) {
+        // Keep only the newest request, even after the worker finishes but
+        // before reap_scan consumes its result and starts the queued scan.
         state.scan_next_path = path;
         state.scan_next_focus = focus_file ? *focus_file : std::string();
         state.scan_next_has_focus = focus_file != nullptr;
@@ -960,7 +959,6 @@ static void start_scan(AppState& state, const std::string& path, const std::stri
         return;
     }
 
-    if (state.scan_thread.joinable()) state.scan_thread.join();  // reap a finished one
     state.scan_cancel.store(false, std::memory_order_relaxed);
     state.scan_files_seen.store(0, std::memory_order_relaxed);
     state.scan_path = path;
