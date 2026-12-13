@@ -2911,8 +2911,8 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE, LPSTR, int) {
         process_frames(state);
         schedule_renders(state);
         draw_app(state);
-        // Deferred --batch-all: the scan has to land first.
-        if (g_batch_pending && !state.scan_running.load(std::memory_order_relaxed)) {
+        // A finished worker stays joinable until reap_scan consumes its result.
+        if (g_batch_pending && !state.scan_thread.joinable() && !state.scan_next_pending) {
             g_batch_pending = false;
             g_batch_started = true;
             start_batch(state);
