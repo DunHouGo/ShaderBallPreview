@@ -298,10 +298,10 @@ sbp batch <library> --beside --filename "{set_name}_thumbnail{ext}" --width 256 
 - **输出名冲突自动消歧**：不同子目录的同名套图（常见的 `wood`、`brick`）会输出为
   `wood_preview.png` 与 `wood_preview_2.png`，并在 `BatchReport.warnings` 记一条
   `name-collision`；序号被占满到 999 之后才退回套图 id 前 8 位。名字不冲突时输出路径与旧版
-  完全一致，因此续跑不受影响。
+  完全一致。
 - 单套失败只记录 `BatchItemResult{ok=false, error}`，不中断其余任务；失败永不影响其余条目。
-- 目标文件存在**且形态完整**则跳过：PNG 会校验 8 字节签名，写盘先落临时文件再 rename，
-  因此崩溃不会留下"看似存在、其实截断"的缓存。
+- 批量渲染会在每张预览旁写入 `.sbp-owner`，包含材质标识、来源目录、贴图路径和预览指纹。
+  续跑仅跳过签名检查通过且记录匹配的图片。重名序号换了归属时会重渲，缺少记录的旧预览也会重渲一次。
 - `--json` 输出 `succeeded / failed / skipped / total_ms / throughput_per_s / peak_rss_bytes /
   peak_vram_bytes / warnings / detect_warnings` 与逐项明细。
 

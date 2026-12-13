@@ -40,8 +40,7 @@ namespace {
 
 /// Different folders routinely share a display name ("wood", "brick", "concrete"),
 /// so `{set_name}_preview{ext}` silently made later sets overwrite earlier ones.
-/// Only the colliding names get a suffix, which keeps every non-colliding output
-/// path — and therefore resume behaviour — byte-identical to before.
+/// Only the colliding names get a suffix, keeping other paths unchanged.
 ///
 /// Resolution happens in path space, not name space: two sets may legitimately
 /// produce the same file name in different folders when output_beside_material
@@ -103,6 +102,40 @@ bool existing_output_looks_complete(const fs::path& path) {
                std::memcmp(header + 8, kWebpSignature + 8, 4) == 0;
     }
     return true;
+}
+
+// Ordinals can change across runs, including the unsuffixed first slot. Bind
+// each owner record to the actual image so a separate export invalidates it.
+std::string owner_record(const MaterialSet& material, std::uint64_t fingerprint) {
+    std::string record = std::to_string(fingerprint) + "\n";
+    auto append = [&](const std::string& value) {
+        record += std::to_string(value.size()) + ":" + value;
+    };
+    append(material.id);
+    append(material.source_dir);
+    append(material.name);
+    for (const auto& map : material.maps) append(map.path);
+    return record;
+}
+
+bool matches_owner(const fs::path& path, const MaterialSet& material) {
+    std::ifstream in(fs::path(path) += ".sbp-owner", std::ios::binary);
+    if (!in || !existing_output_looks_complete(path)) return false;
+    auto hash = file_fingerprint(path);
+    if (!hash.ok()) return false;
+    const auto expected = owner_record(material, hash.value());
+    std::string actual(expected.size(), '\0');
+    return in.read(actual.data(), static_cast<std::streamsize>(actual.size())) &&
+           actual == expected && in.peek() == std::char_traits<char>::eof();
+}
+
+bool save_owner(const fs::path& path, const MaterialSet& material) {
+    auto hash = file_fingerprint(path);
+    if (!hash.ok()) return false;
+    std::ofstream out(fs::path(path) += ".sbp-owner", std::ios::binary);
+    out << owner_record(material, hash.value());
+    out.close();
+    return out.good();
 }
 
 /// Bounds how many materials are prepared (and therefore resident) at once.
@@ -276,9 +309,7 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
                 failed = true;
             } else {
                 const fs::path out_path = path_from_utf8(item.output_path);
-                std::error_code exists_ec;
-                if (spec_.skip_existing && fs::exists(out_path, exists_ec) &&
-                    existing_output_looks_complete(out_path)) {
+                if (spec_.skip_existing && matches_owner(out_path, material)) {
                     item.ok = true;
                     item.skipped = true;
                 } else {
@@ -297,6 +328,10 @@ Result<BatchReport> BatchEngine::run(const ProgressCallback& on_progress) const 
                                 item.error = written.error();
                             } else {
                                 item.ok = true;
+                                if (!save_owner(out_path, material)) {
+                                    std::lock_guard<std::mutex> lock(report_mutex);
+                                    report.warnings.push_back("cannot save resume metadata: " + item.output_path);
+                                }
                                 item.stats = rendered.value().stats;
                                 if (!backend.value()->is_gpu() && !fallback_reason.empty()) {
                                     item.stats.fell_back = true;

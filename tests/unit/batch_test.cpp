@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 #include <vector>
@@ -294,6 +295,31 @@ int main() {
                 if (warning.find("name-collision") != std::string::npos) warned = true;
             }
             check(warned, "output-name collisions are reported as warnings");
+            collide.skip_existing = true;
+            auto unchanged = sbp::run_batch(collide);
+            check(unchanged.ok() && unchanged.value().skipped == 3,
+                  "unchanged collision group resumes all outputs");
+            collide.materials.erase(collide.materials.begin() + 1);
+            auto reduced = sbp::run_batch(collide);
+            check(reduced.ok() && reduced.value().items[0].skipped && reduced.value().succeeded == 1,
+                  "C renders again when it takes B's ordinal");
+            std::swap(collide.materials[0], collide.materials[1]);
+            auto reordered = sbp::run_batch(collide);
+            check(reordered.ok() && reordered.value().succeeded == 2,
+                  "swapping owners invalidates both slots");
+            collide.materials.erase(collide.materials.begin());
+            auto single = sbp::run_batch(collide);
+            check(single.ok() && single.value().succeeded == 1,
+                  "last remaining set cannot reuse another owner's unsuffixed image");
+            const auto& image = r.items.front().output_path;
+            std::ofstream(image, std::ios::binary | std::ios::app) << "changed";
+            auto changed = sbp::run_batch(collide);
+            check(changed.ok() && changed.value().succeeded == 1,
+                  "modified image with intact signature is rendered again");
+            check(fs::remove(image + ".sbp-owner", ec), "remove owner record from test output");
+            auto legacy = sbp::run_batch(collide);
+            check(legacy.ok() && legacy.value().succeeded == 1,
+                  "legacy image without ownership metadata is rendered again");
         }
     }
 

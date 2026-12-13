@@ -193,7 +193,7 @@ Samples/plank_flooring_04 示例素材
 批量预览默认命名 `{set_name}_preview{ext}`，可改成 `{set_name}_{profile}`、`{set_name}_thumbnail`
 之类；模板支持 `{set_name} {profile} {w} {h} {tag} {git_sha} {stamp} {ext}`，命令行对应 `--beside`。
 输出位置二选一：集中到一个目录，或写在每套图自己的目录里（`.pbr.json` 旁）。同名时按序号退让成
-`wood_preview_2.png`——只有真撞名才加后缀，所以没撞名的路径与 `skip_existing` 的续跑行为都不变。
+`wood_preview_2.png`，只有真撞名才加后缀。
 
 预设把「全部可调参数 + 名称/描述/作者/时间」存成一个 JSON，可保存复用、导出给别人、或跟着贴图目录走：
 
@@ -290,8 +290,8 @@ sbp batch <library> --out renders/batch --width 512 --spp 16 --workers 4 --json
 
 - 单套失败不影响其余；每次都保证"一套一条结果"，`--json` 里有逐项明细。
 - **同名套图不会互相覆盖**：不同子目录都叫 `wood` 时，输出为 `wood_preview.png` 与
-  `wood_preview_2.png`，并记一条 `name-collision` 警告。名字不冲突时路径与旧版一致，续跑不受影响。
-- 续跑：目标文件存在且**形态完整**（PNG 会校验签名）才跳过；写盘是"临时文件 + rename"，崩溃不会留下半张图。
+  `wood_preview_2.png`，并记一条 `name-collision` 警告。
+- 续跑时先检查图片签名，再核对旁边的 `.sbp-owner` 记录中的材质归属和图片指纹。旧预览缺少记录，首次续跑会重渲。
 - 实测（Apple M4）：1000 套 512²/16spp、4 worker，**10.4 s（96 图/s）**，峰值 RSS 43 MB；第二次运行 1000/1000 全跳过。
 - 自己压测：`python3 tools/bench_batch.py --sets 1000 --keep`。
 
@@ -391,7 +391,7 @@ macOS 默认走 Metal（512²/16spp 约 8 ms），Windows 默认走 Direct3D 12�
 Apple Silicon 上可设 `4` 或 `0`）与贴图分辨率。
 
 **Q：批量跑到一半中断了，会重头再来吗？**
-不会。已完成且完整的输出会被跳过，续跑只补缺失项；损坏/截断的旧文件会被识别并重渲。
+续跑会跳过完整且归属匹配的预览。缺失、损坏或无法确认归属的预览会重新渲染。
 
 **Q：为什么第一次运行目录里多了一堆 `.pbr.json`？**
 那是识别结果的侧车缓存，渲染时优先使用它。手工改过角色后建议删除 `fingerprints` 或加 `--refresh` 重新识别。
