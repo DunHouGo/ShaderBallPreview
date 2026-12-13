@@ -4,7 +4,7 @@
 
 1. 在[顶层 CMake 配置](../CMakeLists.txt)的 `project(ShaderBallPreview VERSION …)` 中设置版本号。配置阶段从[模板](../cmake/version.hpp.in)生成 `out/build/<预设名>/include/sbp/version.hpp`，CLI、侧车和 ZIP 都使用这个版本号。
 2. 按[开发指南](../CONTRIBUTING.md)运行普通 Release 构建及 CTest。用 `sbp version --json` 核对 `version` 和 `git_sha`。切换提交后重新配置，以刷新构建时记录的短 SHA。
-3. 确认[持续集成](../.github/workflows/ci.yml)的 Windows 和 macOS 测试、便携包检查与 macOS 精简 CLI 体积检查。macOS Release 要求安装 OpenEXR，macOS Debug 和 Windows Release 会验证仅使用 TinyEXR 时的回退。
+3. 同步更新 [Python 包元数据](../bindings/python/pyproject.toml)的 `version`。推送分支后，确认[持续集成](../.github/workflows/ci.yml)的 Windows 和 macOS 测试及 macOS 精简 CLI 体积检查通过。普通提交和 PR 不打包、不上传产物。
 
 ## 本地打包
 
@@ -33,7 +33,13 @@ cpack --preset windows-msvc-portable
 
 ## 发布到 GitHub
 
-1. 选择通过 CI 的提交，用与项目版本一致的标签创建 GitHub Release。例如 `0.0.1` 对应 `v0.0.1`，工作流也接受无 `v` 前缀的数字版本。
-2. 在发布说明中标明支持的平台、解码限制与 macOS 签名情况。发布 Release 后，GitHub 的 `release.published` 事件触发[发布工作流](../.github/workflows/release.yml)。仅推送标签或保存草稿不会触发上传。
-3. 每个平台都从发布提交重新构建并验证 ZIP。工作流用标签中的版本和平台名定位文件，版本不一致时该任务会失败。上传使用 GitHub 提供的令牌和 `contents: write` 权限。
-4. 在 Release 的 **Assets** 确认两个平台的 ZIP 都已上传。若某个平台失败，可在 Actions 中查看原因并重跑失败的任务。上传命令带有 `--clobber`，重跑会替换同名资产。
+在通过 CI 的提交上创建并推送 `v主版本.次版本.修订号` 标签。以 `0.1.0` 为例，执行以下命令。
+
+```bash
+git tag -a v0.1.0 -m "ShaderBallPreview 0.1.0"
+git push origin v0.1.0
+```
+
+[发布工作流](../.github/workflows/release.yml)先核对标签、CMake 和 Python 版本。两个平台的 ZIP 都通过解压渲染检查后，工作流自动创建 GitHub Release 并附上两个文件。无需预先创建 Release。
+
+若构建因临时故障失败，可在 Actions 中重跑失败任务。中间产物保留两天，过期后需重跑全部任务。发布后在 **Assets** 中检查两个平台的 ZIP。

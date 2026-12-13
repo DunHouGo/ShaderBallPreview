@@ -1,14 +1,14 @@
 name: release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.event.release.tag_name }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -26,7 +26,14 @@ jobs:
             platform: windows-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+
+      - name: Check tag against project and Python versions
+        shell: bash
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -Fx "    VERSION $version" CMakeLists.txt
+          grep -Fx "version = \"$version\"" bindings/python/pyproject.toml
 
       - name: Set up MSVC (Windows)
         if: runner.os == 'Windows'
@@ -45,15 +52,29 @@ jobs:
       - name: Package and render from the extracted ZIP
         run: cmake --workflow --preset ${{ matrix.portable }}
 
-      - name: Upload ZIP to GitHub Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: out/packages/*.zip
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          merge-multiple: true
+      - name: Publish both verified packages
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
-          archive="out/packages/ShaderBallPreview-${RELEASE_TAG#v}-${{ matrix.platform }}.zip"
-          if [[ ! -f "$archive" ]]; then
-            echo "Expected $archive for release $RELEASE_TAG. Check the CMake version and architecture." >&2
-            exit 1
-          fi
-          gh release upload "$RELEASE_TAG" "$archive" --clobber
+          base="ShaderBallPreview-${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --generate-notes --notes 'Windows x64 and macOS 13+ Apple Silicon. The macOS build is unsigned. Portable builds use TinyEXR without DWAA/DWAB support.' \
+            "$base-windows-x64.zip" "$base-macos-arm64.zip"

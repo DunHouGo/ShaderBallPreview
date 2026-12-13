@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, master]
+    branches: ['**']
   pull_request:
     branches: [main, master]
 
@@ -19,20 +19,18 @@ jobs:
         include:
           - os: macos-15
             config: macos-release
-            portable: macos-portable
             cmake_args: -DCMAKE_REQUIRE_FIND_PACKAGE_OpenEXR=ON
           - os: macos-15
             config: macos-debug
             cmake_args: -DSBP_WITH_EXR=OFF
           - os: windows-2022
             config: windows-msvc-release
-            portable: windows-msvc-portable
             cmake_args: -DSBP_WITH_EXR=OFF
           - os: windows-2022
             config: windows-msvc-debug
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Set up MSVC (Windows)
         if: runner.os == 'Windows'
@@ -65,18 +63,6 @@ jobs:
         shell: bash
         run: ./out/build/${{ matrix.config }}/bin/sbp version
 
-      - name: Package and render from the extracted ZIP
-        if: matrix.portable != ''
-        run: cmake --workflow --preset ${{ matrix.portable }}
-
-      - name: Upload portable ZIP
-        if: matrix.portable != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.portable }}
-          path: out/packages/*.zip
-          if-no-files-found: error
-
   # The Python wheel job is enabled in M4, once `import sbp` has a real binding
   # target. Kept commented instead of failing the M0 CI on a stub.
   # python:
@@ -105,7 +91,7 @@ jobs:
     name: lite artifact budget
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Set up Ninja
         run: brew install ninja

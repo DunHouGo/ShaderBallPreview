@@ -163,11 +163,6 @@ const std::vector<KeywordSpec>& keywords() {
 constexpr std::array<const char*, 9> kIgnorableTokens{"map", "tex", "texture", "dx",  "gl",
                                                       "directx", "opengl", "tga", "hi"};
 
-bool is_separator(char c) {
-    const unsigned char u = static_cast<unsigned char>(c);
-    return !(std::isalnum(u) || u >= 0x80);   // keep UTF-8 bytes: they are part of a name
-}
-
 std::string lowercase(std::string_view s) {
     std::string out;
     out.reserve(s.size());

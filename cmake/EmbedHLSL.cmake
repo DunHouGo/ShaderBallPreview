@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: MIT
+cmake_minimum_required(VERSION 3.25)
+
 # Generates a C++ header embedding the HLSL source as a raw string, so the D3D12
 # backend can compile it at runtime with D3DCompile (no fxc/dxcompiler at build
 # time, and no .cso shipped next to the executable).
