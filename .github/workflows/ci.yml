@@ -57,7 +57,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.config }} --parallel
 
       - name: Test
-        run: ctest --test-dir out/build/${{ matrix.config }} --output-on-failure --no-tests=error
+        run: ctest --test-dir out/build/${{ matrix.config }} --output-on-failure --no-tests=error --timeout 300
 
       - name: CLI smoke
         shell: bash

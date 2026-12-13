@@ -79,11 +79,11 @@ bool has_warning(const std::vector<std::string>& warnings, const std::string& ne
 }
 
 const sbp::MaterialSet* find_by_dir(const sbp::DetectReport& report, const fs::path& dir) {
-    const std::string want = dir.filename().string();
+    const auto want = dir.filename();
     for (const auto& set : report.sets) {
         // source_dir is UTF-8, so it must come back through path_from_utf8();
         // fs::path(std::string) would decode a CJK folder as ANSI and miss.
-        if (sbp::path_from_utf8(set.source_dir).filename().string() == want) return &set;
+        if (sbp::path_from_utf8(set.source_dir).filename() == want) return &set;
     }
     return nullptr;
 }
@@ -728,4 +728,3 @@ int main() {
     std::fprintf(stderr, "\n%d check(s) failed\n", g_failures);
     return 1;
 }
-

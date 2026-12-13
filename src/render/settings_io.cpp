@@ -54,11 +54,6 @@ float read_float(const json& parent, const char* key, float fallback) {
     return it != parent.end() && it->is_number() ? it->get<float>() : fallback;
 }
 
-bool read_bool(const json& parent, const char* key, bool fallback) {
-    const auto it = parent.find(key);
-    return it != parent.end() && it->is_boolean() ? it->get<bool>() : fallback;
-}
-
 std::string read_string(const json& parent, const char* key, const std::string& fallback) {
     const auto it = parent.find(key);
     return it != parent.end() && it->is_string() ? it->get<std::string>() : fallback;
