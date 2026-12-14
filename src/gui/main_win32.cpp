@@ -649,6 +649,8 @@ static void load_fonts() {
     ImVector<ImWchar> ranges;
     ranges.push_back(0x0020);
     ranges.push_back(0x00FF);
+    ranges.push_back(0x2000);
+    ranges.push_back(0x206F);
     ranges.push_back(0x3000);
     ranges.push_back(0x30FF);
     ranges.push_back(0x4E00);

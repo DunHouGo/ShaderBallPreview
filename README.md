@@ -18,7 +18,7 @@ Both images use the same [wood-floor detail preset](examples/plank-detail.json);
 - Supports environment maps and JSON presets; exports PNG, JPEG, BMP, EXR, and lossless WebP.
 - Batch rendering supports duplicate-name disambiguation, resumable runs, and JSON reports.
 
-![Adjusting lighting and the camera for a wood-floor material in the graphical editor](docs/images/gui_editor_studio.png)
+![Adjusting lighting and the camera for a wood-floor material in the English graphical editor](docs/images/gui_editor_studio_en.png)
 
 In the graphical editor, use the **语言 / Language** menu in the top bar to switch between **简体中文 / English**; the change takes effect immediately. On first launch, the UI follows the system's preferred UI language (Chinese selects Chinese; all other languages select English). Your choice is remembered in `ui-language.txt` in the parent directory of the user presets folder: `%APPDATA%\ShaderBallPreview\ui-language.txt` on Windows or `~/Library/Application Support/ShaderBallPreview/ui-language.txt` on macOS. This setting affects only the GUI; it does not change CLI flags, presets, or asset names.
 

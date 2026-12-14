@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(ShaderBallPreview
-    VERSION 0.1.0
+    VERSION 0.1.1
     DESCRIPTION "Lightweight GPU shader-ball preview generator for PBR texture sets"
     HOMEPAGE_URL "https://github.com/DunHouGo/ShaderBallPreview"
     LANGUAGES CXX C)
