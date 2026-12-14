@@ -73,6 +73,11 @@
       "inherits": "macos-release",
       "binaryDir": "${sourceDir}/out/build/macos-lite",
       "cacheVariables": {
+        "CMAKE_C_FLAGS_MINSIZEREL": "-Oz -DNDEBUG",
+        "CMAKE_CXX_FLAGS_MINSIZEREL": "-Oz -DNDEBUG",
+        "CMAKE_OBJCXX_FLAGS_MINSIZEREL": "-Oz -DNDEBUG",
+        "CMAKE_EXE_LINKER_FLAGS_MINSIZEREL": "-Wl,-dead_strip",
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON",
         "CMAKE_BUILD_TYPE": "MinSizeRel",
         "SBP_WITH_EXR": "OFF",
         "SBP_BUILD_TESTS": "OFF",

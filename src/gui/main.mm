@@ -18,6 +18,7 @@
 #import <MetalKit/MetalKit.h>
 
 #include <execinfo.h>
+#include <mach-o/dyld.h>
 #include <csignal>
 
 #include <algorithm>
@@ -1786,13 +1787,12 @@ void shutdown_gui(AppState& state) {
 
 - (void)captureStep:(NSTimer*)timer {
     if (g_tearing_down) return;
-    MTKView* view = (MTKView*)self.view;
     AppState& state = app();
 
     // --capture-size overrides this: a taller target shows the whole panel in
     // one shot, which is how the docs image is produced.
-    const int kWidth = g_capture_width;
-    const int kHeight = g_capture_height;
+    const auto kWidth = static_cast<std::uint32_t>(g_capture_width);
+    const auto kHeight = static_cast<std::uint32_t>(g_capture_height);
 
     if (_captureTexture == nil) {
         MTLTextureDescriptor* descriptor = [MTLTextureDescriptor
@@ -1868,10 +1868,10 @@ void shutdown_gui(AppState& state) {
 - (void)drawInMTKView:(MTKView*)view {
     if (g_tearing_down || ImGui::GetCurrentContext() == nullptr) return;
     ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize.x = view.bounds.size.width;
-    io.DisplaySize.y = view.bounds.size.height;
-    const CGFloat scale = view.window.screen.backingScaleFactor
-                              ?: NSScreen.mainScreen.backingScaleFactor;
+    io.DisplaySize.x = static_cast<float>(view.bounds.size.width);
+    io.DisplaySize.y = static_cast<float>(view.bounds.size.height);
+    const CGFloat windowScale = view.window.screen.backingScaleFactor;
+    const CGFloat scale = windowScale > 0 ? windowScale : NSScreen.mainScreen.backingScaleFactor;
     io.DisplayFramebufferScale = ImVec2(static_cast<float>(scale), static_cast<float>(scale));
 
     const ImVec4 window = ui::palette().window_bg;
