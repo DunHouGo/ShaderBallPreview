@@ -364,7 +364,7 @@ int main() {
 
     // ---- degenerate sizes: dispatch bounds must not read outside the target
     {
-        const std::pair<int, int> sizes[] = {{1, 1}, {3, 5}, {5, 3}, {17, 2}};
+        const std::pair<std::uint32_t, std::uint32_t> sizes[] = {{1, 1}, {3, 5}, {5, 3}, {17, 2}};
         for (const auto& size : sizes) {
             sbp::RenderSettings tiny = settings;
             tiny.width = size.first;
