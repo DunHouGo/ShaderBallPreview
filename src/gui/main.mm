@@ -383,6 +383,18 @@ struct AppState {
     bool show_help = false;
 };
 
+void clear_language_specific_status(AppState& state) {
+    state.scan_status.clear();
+    state.export_message.clear();
+    state.preset_status.clear();
+}
+
+void select_language(AppState& state, ui::Language language) {
+    if (g_language.load(std::memory_order_relaxed) == language) return;
+    set_language(language);
+    clear_language_specific_status(state);
+}
+
 AppState& app() {
     static AppState state;
     return state;
@@ -1519,11 +1531,11 @@ void draw_menu(AppState& state) {
     if (ImGui::BeginMenu(L("语言", "Language"))) {
         if (ImGui::MenuItem("简体中文", nullptr,
                             g_language.load(std::memory_order_relaxed) == ui::Language::Chinese)) {
-            set_language(ui::Language::Chinese);
+            select_language(state, ui::Language::Chinese);
         }
         if (ImGui::MenuItem("English", nullptr,
                             g_language.load(std::memory_order_relaxed) == ui::Language::English)) {
-            set_language(ui::Language::English);
+            select_language(state, ui::Language::English);
         }
         ImGui::EndMenu();
     }

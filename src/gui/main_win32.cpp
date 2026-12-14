@@ -571,6 +571,20 @@ struct AppState {
     bool show_help = false;
 };
 
+static void clear_language_specific_status(AppState& state) {
+    state.scan_status.clear();
+    state.export_message.clear();
+    state.preset_status.clear();
+    std::lock_guard lock(state.batch_mutex);
+    state.batch_message.clear();
+}
+
+static void select_language(AppState& state, ui::Language language) {
+    if (g_language.load(std::memory_order_relaxed) == language) return;
+    set_language(language);
+    clear_language_specific_status(state);
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -1252,9 +1266,11 @@ static std::string pick_image() {
                                 IID_PPV_ARGS(&dialog)))) {
         return {};
     }
+    const bool chinese = g_language.load(std::memory_order_relaxed) == ui::Language::Chinese;
     const COMDLG_FILTERSPEC filters[] = {
-        {L"贴图 / Textures", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.exr;*.tif;*.tiff;*.webp"},
-        {L"所有文件 / All files", L"*.*"},
+        {chinese ? L"贴图" : L"Textures",
+         L"*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.exr;*.tif;*.tiff;*.webp"},
+        {chinese ? L"所有文件" : L"All files", L"*.*"},
     };
     dialog->SetFileTypes(2, filters);
     DWORD options = 0;
@@ -2243,11 +2259,11 @@ static void draw_menu(AppState& state) {
         if (ImGui::BeginMenu(L("语言", "Language"))) {
             if (ImGui::MenuItem("简体中文", nullptr,
                                 g_language.load(std::memory_order_relaxed) == ui::Language::Chinese)) {
-                set_language(ui::Language::Chinese);
+                select_language(state, ui::Language::Chinese);
             }
             if (ImGui::MenuItem("English", nullptr,
                                 g_language.load(std::memory_order_relaxed) == ui::Language::English)) {
-                set_language(ui::Language::English);
+                select_language(state, ui::Language::English);
             }
             ImGui::EndMenu();
         }
