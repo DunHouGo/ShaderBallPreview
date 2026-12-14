@@ -2,7 +2,7 @@
 
 ## 使用 ShaderBallPreview
 
-- [项目首页](../README.md)提供效果图、下载入口和第一张预览图的生成命令。
+- [项目首页（英文）](../README.md)和[简体中文版](../README.zh.md)均包含效果图、下载入口和第一张预览图的生成命令。
 - [便携包说明](PORTABLE.md)随 ZIP 一起分发，介绍解压、启动及 DWAA/DWAB 限制。
 - [木地板示例](../examples/README.md)展示一套真实材质如何从贴图识别到渲染出图。
 - [使用手册](USAGE.md)涵盖 CLI、批量续跑、编辑器、预设和[启用 OpenEXR](USAGE.md#启用-exr)。

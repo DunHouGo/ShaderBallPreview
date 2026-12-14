@@ -43,6 +43,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
                                                              LPARAM lParam);
 
 #include "theme.hpp"
+#include "language.hpp"
 
 #include <sbp/api.hpp>
 #include <sbp/batch/batch.hpp>
@@ -57,7 +58,8 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 namespace fs = std::filesystem;
 
-static bool g_cjk = false;  // true when a CJK-capable font was loaded
+static std::atomic<ui::Language> g_language{ui::Language::English};
+static HWND g_main_window = nullptr;
 static std::atomic<bool> g_tearing_down{false};
 
 static std::string g_capture_path;
@@ -93,7 +95,23 @@ static bool g_batch_pending = false;
 // before its batch has begun.
 static bool g_batch_started = false;
 
-const char* L(const char* chinese, const char* english) { return g_cjk ? chinese : english; }
+const char* L(const char* chinese, const char* english) {
+    return g_language.load(std::memory_order_relaxed) == ui::Language::Chinese ? chinese
+                                                                               : english;
+}
+
+static void update_window_title() {
+    if (g_main_window == nullptr) return;
+    const bool chinese = g_language.load(std::memory_order_relaxed) == ui::Language::Chinese;
+    SetWindowTextW(g_main_window, chinese ? L"ShaderBall Preview — 灯光编辑器"
+                                          : L"ShaderBall Preview — Lighting Editor");
+}
+
+static void set_language(ui::Language language) {
+    g_language.store(language, std::memory_order_relaxed);
+    ui::save_language(language);
+    update_window_title();
+}
 
 // The app speaks UTF-8 (see sbp/core/paths.hpp). std::filesystem::path's narrow
 // constructor decodes in the ANSI code page instead, which turns a CJK folder
@@ -657,10 +675,9 @@ static void load_fonts() {
         config.OversampleV = 2;
         config.PixelSnapH = true;
         io.Fonts->AddFontFromFileTTF(candidate.path, size, &config, ranges.Data);
-        g_cjk = true;
         break;
     }
-    if (!g_cjk) {
+    if (io.Fonts->Fonts.empty()) {
         io.Fonts->AddFontDefault();
     }
     io.Fonts->Build();
@@ -1296,7 +1313,8 @@ static bool slider_with_input(const char* label, float* v, float min_v, float ma
     // the sidebar, where it was clipped away.
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
-    ImGui::SameLine(kSliderLabelWidth);
+    ImGui::SameLine(std::max(kSliderLabelWidth,
+                             ImGui::CalcTextSize(label).x + style.ItemInnerSpacing.x));
     ImGui::SetNextItemWidth(-(64.0f + style.ItemInnerSpacing.x));
     changed |= ImGui::SliderFloat("##slider", v, min_v, max_v, fmt);
     ImGui::SameLine();
@@ -1312,7 +1330,8 @@ static bool slider_with_input(const char* label, int* v, int min_v, int max_v) {
     ImGui::PushID(label);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
-    ImGui::SameLine(kSliderLabelWidth);
+    ImGui::SameLine(std::max(kSliderLabelWidth,
+                             ImGui::CalcTextSize(label).x + style.ItemInnerSpacing.x));
     ImGui::SetNextItemWidth(-(64.0f + style.ItemInnerSpacing.x));
     changed |= ImGui::SliderInt("##slider", v, min_v, max_v);
     ImGui::SameLine();
@@ -1455,7 +1474,7 @@ static void start_batch(AppState& state) {
 }
 
 static void draw_batch_section(AppState& state) {
-    if (!section_header(L("批量渲染", "Batch render"))) return;
+    if (!section_header(L("批量渲染###batch", "Batch render###batch"))) return;
     reap_batch(state);
 
     const bool running = state.batch_running.load(std::memory_order_relaxed);
@@ -1488,7 +1507,7 @@ static void draw_batch_section(AppState& state) {
     ImGui::Combo(L("格式", "Format"), &state.batch_format_index, labels, kBatchFormatCount);
 
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint(L("##pattern", ""),
+    ImGui::InputTextWithHint("##pattern",
                              L("命名：{set_name}_preview{ext}", "Name: {set_name}_preview{ext}"),
                              state.batch_pattern, sizeof(state.batch_pattern));
     if (ImGui::IsItemHovered()) {
@@ -1554,10 +1573,10 @@ static bool contains_ci(const std::string& haystack, const char* needle) {
 }
 
 static void draw_material_section(AppState& state) {
-    if (!section_header(L("材质套图", "Material set"), true)) return;
+    if (!section_header(L("材质套图###material", "Material set###material"), true)) return;
     const bool scanning = state.scan_running.load(std::memory_order_relaxed);
 
-    ImGui::InputTextWithHint(L("##path", ""), L("材质目录", "Material directory"),
+    ImGui::InputTextWithHint("##path", L("材质目录", "Material directory"),
                              state.path_buffer, sizeof(state.path_buffer));
     ImGui::BeginDisabled(scanning);
     if (ImGui::Button(L("扫描", "Scan"))) scan_library(state);
@@ -1610,7 +1629,7 @@ static void draw_material_section(AppState& state) {
     if (!state.sets.empty()) {
         ImGui::Separator();
         ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputTextWithHint(L("##filter", ""), L("筛选：名称或目录", "Filter: name or folder"),
+        ImGui::InputTextWithHint("##filter", L("筛选：名称或目录", "Filter: name or folder"),
                                  state.set_filter, sizeof(state.set_filter));
         if (state.filtered_query != state.set_filter ||
             state.filtered_total != state.sets.size()) {
@@ -1665,7 +1684,7 @@ static void draw_material_section(AppState& state) {
 
 static void draw_lighting_section(AppState& state) {
     auto& light = state.settings.lighting;
-    if (!section_header(L("灯光", "Lighting"), true)) return;
+    if (!section_header(L("灯光###lighting", "Lighting###lighting"), true)) return;
     slider_with_input(L("主光方位", "Key azimuth"), &light.key_azimuth_deg, -180.0f, 180.0f, "%.1f°");
     slider_with_input(L("主光仰角", "Key elevation"), &light.key_elevation_deg, -90.0f, 90.0f, "%.1f°");
     slider_with_input(L("主光强度", "Key intensity"), &light.key_intensity, 0.0f, 6.0f, "%.2f");
@@ -1693,7 +1712,7 @@ static void draw_lighting_section(AppState& state) {
 
 static void draw_environment_section(AppState& state) {
     auto& light = state.settings.lighting;
-    if (!section_header(L("环境", "Environment"), true)) return;
+    if (!section_header(L("环境###environment", "Environment###environment"), true)) return;
     ImGui::TextUnformatted(L("环境贴图", "Env map"));
     const std::string current = light.envmap_path.empty()
                                     ? std::string(L("(无)", "(none)"))
@@ -1716,7 +1735,7 @@ static void draw_environment_section(AppState& state) {
 }
 
 static void draw_background_section(AppState& state) {
-    if (!section_header(L("背景与相机", "Background & camera"))) return;
+    if (!section_header(L("背景与相机###camera", "Background & camera###camera"))) return;
     const char* bg_modes[] = {L("透明", "Transparent"), L("纯色", "Solid")};
     int bg_index = static_cast<int>(state.settings.background);
     if (ImGui::Combo(L("背景模式", "Background"), &bg_index, bg_modes, IM_ARRAYSIZE(bg_modes))) {
@@ -1740,7 +1759,8 @@ static void draw_background_section(AppState& state) {
 }
 
 static void draw_material_response_section(AppState& state) {
-    if (!section_header(L("材质响应", "Material response"))) return;
+    if (!section_header(L("材质响应###material-response", "Material response###material-response")))
+        return;
     slider_with_input(L("平铺", "Tiling"), &state.settings.tiling, 0.25f, 8.0f, "%.2f");
     slider_with_input(L("法线强度", "Normal strength"), &state.settings.normal_strength, 0.0f, 2.0f, "%.2f");
     slider_with_input(L("置换强度", "Height strength"), &state.settings.height_strength, 0.0f, 2.0f, "%.2f");
@@ -1748,7 +1768,7 @@ static void draw_material_response_section(AppState& state) {
 }
 
 static void draw_output_section(AppState& state) {
-    if (!section_header(L("输出与后端", "Output & backend"), true)) return;
+    if (!section_header(L("输出与后端###output", "Output & backend###output"), true)) return;
 
     int width = static_cast<int>(state.settings.width);
     int height = static_cast<int>(state.settings.height);
@@ -1850,7 +1870,7 @@ static void draw_preset_section(AppState& state) {
         state.preset_refresh_pending = false;
         refresh_presets(state);
     }
-    if (!section_header(L("预设", "Presets"), true)) return;
+    if (!section_header(L("预设###presets", "Presets###presets"), true)) return;
 
     const sbp::PresetInfo* selected =
         (state.preset_index >= 0 &&
@@ -1889,9 +1909,9 @@ static void draw_preset_section(AppState& state) {
         ui::text_warn("%s", L("参数已改动，尚未保存到预设", "Modified — not saved to the preset"));
     }
 
-    ImGui::InputTextWithHint(L("##presetname", ""), L("预设名称", "Preset name"), state.preset_name,
+    ImGui::InputTextWithHint("##presetname", L("预设名称", "Preset name"), state.preset_name,
                              sizeof(state.preset_name));
-    ImGui::InputTextWithHint(L("##presetdesc", ""), L("描述", "Description"),
+    ImGui::InputTextWithHint("##presetdesc", L("描述", "Description"),
                              state.preset_description, sizeof(state.preset_description));
     if (state.preset_description[0] != '\0' && ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", state.preset_description);
@@ -2216,6 +2236,17 @@ static void draw_menu(AppState& state) {
             if (ImGui::MenuItem(L("导出预设…", "Export preset…"))) export_preset_dialog(state);
             if (ImGui::MenuItem(L("打开预设文件夹", "Reveal presets folder")))
                 reveal_presets_folder(state);
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu(L("语言", "Language"))) {
+            if (ImGui::MenuItem("简体中文", nullptr,
+                                g_language.load(std::memory_order_relaxed) == ui::Language::Chinese)) {
+                set_language(ui::Language::Chinese);
+            }
+            if (ImGui::MenuItem("English", nullptr,
+                                g_language.load(std::memory_order_relaxed) == ui::Language::English)) {
+                set_language(ui::Language::English);
+            }
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(L("帮助", "Help"))) {
@@ -2810,6 +2841,7 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE, LPSTR, int) {
                               100, frame_rect.right - frame_rect.left,
                               frame_rect.bottom - frame_rect.top, nullptr, nullptr, wc.hInstance,
                               nullptr);
+    g_main_window = hwnd;
 
     if (!d3d12_init(hwnd, win_w, win_h)) {
         MessageBoxW(hwnd, L"D3D12 init failed.", L"Error", MB_OK);
@@ -2842,6 +2874,9 @@ int WINAPI WinMain(HINSTANCE hinstance, HINSTANCE, LPSTR, int) {
     ImGui_ImplDX12_Init(&init_info);
 
     sync_theme();
+    g_language.store(ui::load_language(PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE),
+                     std::memory_order_relaxed);
+    update_window_title();
     load_fonts();
     init_app(app());
     // --open runs the same folder-scan-and-focus path as a dropped texture or

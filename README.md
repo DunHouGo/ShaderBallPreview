@@ -2,36 +2,40 @@
 
 [![CI](https://github.com/DunHouGo/ShaderBallPreview/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DunHouGo/ShaderBallPreview/actions/workflows/ci.yml) [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-把 PBR 贴图目录变成材质球预览图。用图形编辑器调整灯光、相机和材质响应，或用命令行给整个素材库生成缩略图。
+[简体中文](README.zh.md) | English
 
-[下载发行版](https://github.com/DunHouGo/ShaderBallPreview/releases) · [使用手册](docs/USAGE.md) · [示例素材](examples/README.md) · [参与开发](CONTRIBUTING.md) · [文档索引](docs/README.md)
+Turn a folder of PBR textures into shader-ball previews. Adjust lighting, the camera, and material response in the graphical editor, or generate thumbnails for an entire asset library from the command line.
 
-| 透明背景，适合合成 | 纯色背景，适合素材目录 |
+[Download releases](https://github.com/DunHouGo/ShaderBallPreview/releases) · [Usage guide (Chinese)](docs/USAGE.md) · [Example assets (Chinese)](examples/README.md) · [Contributing guide (Chinese)](CONTRIBUTING.md) · [Documentation index (Chinese)](docs/README.md)
+
+| Transparent background, ready for compositing | Solid background, ready for asset catalogs |
 | --- | --- |
-| ![透明背景的木地板材质球](docs/images/plank_flooring_04_transparent.png) | ![纯色背景的木地板材质球](docs/images/plank_flooring_04_preview.png) |
+| ![Wood floor shader ball on a transparent background](docs/images/plank_flooring_04_transparent.png) | ![Wood floor shader ball on a solid background](docs/images/plank_flooring_04_preview.png) |
 
-两张图使用同一套[木地板细节预设](examples/plank-detail.json)，只切换背景。预设加强了板缝的凹凸感，保留木纹和划痕。[查看复现命令](CONTRIBUTING.md#重新生成首页示例图)。
+Both images use the same [wood-floor detail preset](examples/plank-detail.json); only the background changes. The preset emphasizes the grooves between planks while preserving the wood grain and scratches. [See how to reproduce the images in the Chinese contributing guide](CONTRIBUTING.md#重新生成首页示例图).
 
-- 自动识别 Base Color、Normal、Roughness、Height 等角色，支持中文文件名、多个分辨率和 ARM / ORM / RMA 打包贴图。
-- 支持环境贴图和 JSON 预设，可导出 PNG、JPEG、BMP、EXR 和无损 WebP。
-- 批量渲染支持同名消歧、断点续跑和 JSON 报告。
+- Automatically detects Base Color, Normal, Roughness, Height, and other map roles; supports Unicode filenames, multiple resolutions, and packed ARM / ORM / RMA maps.
+- Supports environment maps and JSON presets; exports PNG, JPEG, BMP, EXR, and lossless WebP.
+- Batch rendering supports duplicate-name disambiguation, resumable runs, and JSON reports.
 
-![在图形编辑器中调整木地板材质的灯光和相机](docs/images/gui_editor_studio.png)
+![Adjusting lighting and the camera for a wood-floor material in the graphical editor](docs/images/gui_editor_studio.png)
 
-## 快速开始
+In the graphical editor, use the **语言 / Language** menu in the top bar to switch between **简体中文 / English**; the change takes effect immediately. On first launch, the UI follows the system's preferred UI language (Chinese selects Chinese; all other languages select English). Your choice is remembered in `ui-language.txt` in the parent directory of the user presets folder: `%APPDATA%\ShaderBallPreview\ui-language.txt` on Windows or `~/Library/Application Support/ShaderBallPreview/ui-language.txt` on macOS. This setting affects only the GUI; it does not change CLI flags, presets, or asset names.
 
-在 [Releases](https://github.com/DunHouGo/ShaderBallPreview/releases) 的 **Assets** 中选择对应平台的便携包，完整解压。若暂时没有可用的 ZIP，可[从源码构建](#从源码构建)。
+## Quick start
 
-| 平台 | 下载文件名结尾 | 图形编辑器 | GPU 后端 |
+Choose the portable archive for your platform from **Assets** on [Releases](https://github.com/DunHouGo/ShaderBallPreview/releases), then extract the complete archive. If no ZIP is available yet, you can [build from source](#build-from-source).
+
+| Platform | Download filename suffix | Graphical editor | GPU backend |
 | --- | --- | --- | --- |
-| Windows 10/11 x64 | `windows-x64.zip` | 双击 `sbp-gui.exe` | Direct3D 12 |
-| macOS 13+ Apple Silicon | `macos-arm64.zip` | 在解压目录执行 `./sbp-gui` | Metal |
+| Windows 10/11 x64 | `windows-x64.zip` | Double-click `sbp-gui.exe` | Direct3D 12 |
+| macOS 13+ Apple Silicon | `macos-arm64.zip` | Run `./sbp-gui` from the extracted folder | Metal |
 
-编辑器需要图形设备和桌面会话。CLI 在 GPU 不可用时可回退到 CPU。macOS 便携包未做 Developer ID 签名和公证，系统可能拦截首次运行。详见[便携包说明](docs/PORTABLE.md)。
+The editor requires a graphics device and a desktop session. The CLI can fall back to the CPU when no GPU is available. The macOS portable archive is not signed with a Developer ID or notarized, so macOS may block its first launch. See the [portable package notes](docs/PORTABLE.md).
 
-### 生成第一张预览图
+### Render your first preview
 
-在解压目录中打开终端。下面的命令用随包木地板素材生成 `preview.png`，`--no-cache` 让示例目录保持原样。
+Open a terminal in the extracted folder. This command renders the bundled wood-floor sample to `preview.png`; `--no-cache` leaves the example directory unchanged.
 
 **Windows PowerShell**
 
@@ -45,11 +49,11 @@
 ./sbp render examples/plank_flooring_04 --no-cache --out preview.png
 ```
 
-便携包内置 TinyEXR。示例中的法线和粗糙度图使用 DWAA 压缩，缺少 OpenEXR 时会提示 `texture-unreadable`，并改用置换图和 ARM 的绿色通道。要使用原始 DWAA/DWAB 贴图，请[启用 OpenEXR](docs/USAGE.md#启用-exr) 后从源码构建。
+The portable package includes TinyEXR. The sample's normal and roughness maps use DWAA compression. Without OpenEXR, the CLI reports `texture-unreadable` and falls back to the height map and the green channel of the ARM map. To use the original DWAA/DWAB textures, [follow the Chinese guide to enabling OpenEXR](docs/USAGE.md#启用-exr) and build from source.
 
-### 处理自己的素材库
+### Process your own asset library
 
-下例假设 `sbp` 已在 `PATH` 中。在解压目录中可将它替换成 `./sbp` 或 `.\sbp.exe`。
+The commands below assume `sbp` is on your `PATH`. From the extracted folder, replace it with `./sbp` or `./sbp.exe` as appropriate.
 
 ```bash
 sbp backends
@@ -59,28 +63,28 @@ sbp render textures/wood --preset "Studio soft" --out wood.png
 sbp batch textures --out renders --format webp --width 256 --height 256 --workers 4 --json
 ```
 
-默认扫描会在贴图旁写入 `*.pbr.json` 识别缓存。批量渲染还会在输出旁写入 `*.sbp-owner`，续跑时用它核对图片归属。使用 `--no-skip` 可强制重新渲染。更多参数见 `sbp --help` 和[使用手册](docs/USAGE.md)。
+By default, scanning writes `*.pbr.json` detection caches beside the textures. Batch rendering also writes `*.sbp-owner` beside its output and checks ownership when resuming. Use `--no-skip` to force a rerender. For more options, see `sbp --help` and the [usage guide (Chinese)](docs/USAGE.md).
 
-## 从源码构建
+## Build from source
 
-需要 CMake 3.25+、Ninja 和支持 C++23 的编译器。先克隆仓库，以下命令都从仓库根目录执行。
+Requires CMake 3.25+, Ninja, and a compiler with C++23 support. Clone the repository first; run all commands below from its root directory.
 
 ```bash
 git clone https://github.com/DunHouGo/ShaderBallPreview.git
 cd ShaderBallPreview
 ```
 
-**Windows x64** 安装 Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开发」工作负载和 Windows SDK。可使用 VS 的 C++ CMake 工具提供的 CMake 和 Ninja。在普通 PowerShell 或 CMD 中运行以下命令。
+For **Windows x64**, install Visual Studio 2022 or Build Tools with the **Desktop development with C++** workload and the Windows SDK. You can use the CMake and Ninja bundled with Visual Studio's C++ CMake tools. Run this command from a regular PowerShell or CMD window:
 
 ```powershell
 .\tools\build-windows.bat
 ```
 
-脚本会加载 x64 开发环境，依次配置、编译和测试，任一步失败就停止。已在 x64 开发者终端中时，可直接执行 `cmake --workflow --preset windows-msvc-release`。
+The script loads the x64 developer environment, then configures, builds, and tests the project, stopping if any step fails. If you are already in an x64 developer terminal, you can run `cmake --workflow --preset windows-msvc-release` directly.
 
-测试通过后，运行 `.\out\build\windows-msvc-release\bin\sbp-gui.exe --library examples/plank_flooring_04 --preset examples/plank-detail.json` 打开上图中的木地板示例。
+After the tests pass, run `.\out\build\windows-msvc-release\bin\sbp-gui.exe --library examples/plank_flooring_04 --preset examples/plank-detail.json` to open the wood-floor sample shown above.
 
-**macOS** 安装 Xcode 命令行工具。使用 Homebrew 时可执行 `brew install cmake ninja`。
+For **macOS**, install the Xcode Command Line Tools. With Homebrew, you can install the build tools using `brew install cmake ninja`.
 
 ```bash
 cmake --preset macos-release
@@ -89,10 +93,10 @@ ctest --preset macos-release
 ./out/build/macos-release/bin/sbp-gui --library examples/plank_flooring_04
 ```
 
-CLI 和编辑器位于 `out/build/<预设名>/bin/`。构建选项和项目结构见[开发指南](CONTRIBUTING.md)。
+The CLI and editor are in `out/build/<preset-name>/bin/`. See the [development guide (Chinese)](CONTRIBUTING.md) for build options and project structure.
 
-要生成与 GitHub Actions 相同的便携包，在 Windows x64 开发者终端执行 `cmake --workflow --preset windows-msvc-portable`，在 Apple Silicon 上执行 `cmake --workflow --preset macos-portable`。通过解压和示例渲染检查后，ZIP 位于 `out/packages/`。详见[发布指南](docs/RELEASING.md)。
+To create the portable archives used by GitHub Actions, run `cmake --workflow --preset windows-msvc-portable` in a Windows x64 developer terminal, or `cmake --workflow --preset macos-portable` on Apple Silicon. After the extraction and sample-render checks pass, the ZIP files are in `out/packages/`. See the [release guide (Chinese)](docs/RELEASING.md).
 
-## 许可
+## License
 
-项目代码使用 [MIT 许可证](LICENSE)。木地板和摄影棚 HDRI 来自 Poly Haven，按 CC0 提供。第三方库、许可文本与素材来源见[第三方声明](THIRD_PARTY_NOTICES.md)。
+The project code is licensed under the [MIT License](LICENSE). The wood-floor textures and studio HDRI are from Poly Haven and are provided under CC0. See the [third-party notices](THIRD_PARTY_NOTICES.md) for third-party library licenses and asset sources.

@@ -314,6 +314,8 @@ out/build/macos-release/bin/sbp-gui --library libs/ --backend cpu
 窗口分三块：左侧参数区、右侧预览、底部状态行。预览与导出使用同一条渲染/编码路径，
 所见即所得。
 
+首次启动时，界面按系统首选 UI 语言选择中文或英文（中文选中文，其他语言选英文）。可在顶栏的「语言 / Language」菜单选择「简体中文 / English」，切换立即生效；之后会记住选择，并保存到用户预设目录的父级 `ui-language.txt`：Windows 为 `%APPDATA%\ShaderBallPreview\ui-language.txt`，macOS 为 `~/Library/Application Support/ShaderBallPreview/ui-language.txt`。此设置只影响图形界面，不改变 CLI 标志、预设或素材名称。
+
 | 交互 | 行为 |
 |------|------|
 | 拖动滑杆 / 改颜色 | 每 16 ms 合并提交一次 **640px / 4spp 草稿**（约 60 次/秒），不需要停顿 |

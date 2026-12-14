@@ -22,6 +22,7 @@
 #include <csignal>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -41,6 +42,7 @@
 #include "imgui_impl_osx.h"
 
 #include "theme.hpp"
+#include "language.hpp"
 
 #include "sbp/api.hpp"
 #include "sbp/core/paths.hpp"
@@ -55,7 +57,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-bool g_cjk = false;   // true when a CJK-capable font was loaded
+std::atomic<ui::Language> g_language{ui::Language::English};
 
 // --capture <png>: renders the UI offscreen and exits. Used to verify layout and
 // text rendering in environments where taking a screen shot is not permitted.
@@ -91,7 +93,28 @@ std::string g_initial_backend;
 std::string g_initial_settings;
 std::string g_initial_preset;
 
-const char* L(const char* chinese, const char* english) { return g_cjk ? chinese : english; }
+const char* L(const char* chinese, const char* english) {
+    return g_language.load(std::memory_order_relaxed) == ui::Language::Chinese ? chinese
+                                                                               : english;
+}
+
+void set_language(ui::Language language) {
+    g_language.store(language, std::memory_order_relaxed);
+    ui::save_language(language);
+    NSWindow* window = NSApp.mainWindow;
+    if (window != nil) {
+        window.title = [NSString stringWithFormat:@"ShaderBallPreview — %@",
+                                                [NSString stringWithUTF8String:L(
+                                                    "灯光编辑器", "Lighting Editor")]];
+    }
+}
+
+void init_language() {
+    NSArray<NSString*>* languages = [NSLocale preferredLanguages];
+    NSString* preferred = languages.count > 0 ? languages[0] : @"";
+    g_language.store(ui::load_language([preferred hasPrefix:@"zh"]),
+                     std::memory_order_relaxed);
+}
 
 using sbp::executable_directory;
 
@@ -275,8 +298,9 @@ void RenderWorker::run() {
                 if (!job.export_path.empty()) {
                     auto written = sbp::write_image(rendered.value().image, job.export_path);
                     frame.export_message =
-                        written.ok() ? "saved: " + job.export_path
-                                     : "export failed: " + written.error().message;
+                    written.ok() ? std::string(L("已保存: ", "saved: ")) + job.export_path
+                                 : std::string(L("导出失败: ", "export failed: ")) +
+                                       written.error().message;
                 }
                 frame.image = std::move(rendered.value().image);
             }
@@ -458,12 +482,10 @@ void load_fonts() {
         ImFont* font =
             io.Fonts->AddFontFromFileTTF(candidate.path, 16.0f, &config, ranges.Data);
         if (font != nullptr) {
-            g_cjk = true;
             return;
         }
     }
     io.Fonts->AddFontDefault();
-    g_cjk = false;
 }
 
 const char* scope_label(sbp::PresetScope scope) {
@@ -760,9 +782,9 @@ std::string pick_save_path(const std::string& suggested_name) {
 // ---------------------------------------------------------------- UI sections
 
 void draw_material_section(AppState& state) {
-    if (!section_header(L("材质套图", "Material set"), true)) return;
+    if (!section_header(L("材质套图###material", "Material set###material"), true)) return;
     ImGui::PushItemWidth(-70);
-    ImGui::InputText(L("##folder", ""), state.path_buffer, sizeof(state.path_buffer));
+    ImGui::InputText("##folder", state.path_buffer, sizeof(state.path_buffer));
     ImGui::PopItemWidth();
     ImGui::SameLine();
     if (ImGui::Button(L("扫描", "Scan"))) scan_library(state);
@@ -777,7 +799,7 @@ void draw_material_section(AppState& state) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
         std::string current = state.sets[static_cast<std::size_t>(state.set_index)].name;
-        if (ImGui::BeginCombo(L("##set", ""), current.c_str())) {
+        if (ImGui::BeginCombo("##set", current.c_str())) {
             for (int i = 0; i < static_cast<int>(state.sets.size()); ++i) {
                 const bool selected = i == state.set_index;
                 const std::string label = state.sets[static_cast<std::size_t>(i)].name +
@@ -861,7 +883,7 @@ bool slider_with_input(const char* label, int* v, int min_v, int max_v) {
 
 void draw_lighting_section(AppState& state) {
     sbp::LightingSettings& light = state.settings.lighting;
-    if (!section_header(L("灯光", "Lighting"), true)) return;
+    if (!section_header(L("灯光###lighting", "Lighting###lighting"), true)) return;
 
     slider_with_input(L("主光方位", "Key azimuth"), &light.key_azimuth_deg, -180.0f, 180.0f,
                       "%.1f°");
@@ -892,7 +914,7 @@ void draw_lighting_section(AppState& state) {
 
 void draw_environment_section(AppState& state) {
     sbp::LightingSettings& light = state.settings.lighting;
-    if (!section_header(L("环境", "Environment"), true)) return;
+    if (!section_header(L("环境###environment", "Environment###environment"), true)) return;
 
     // Every map in assets/envmaps is one click away; the rig stays the explicit
     // "no map" entry, so the field can never be in an ambiguous empty state.
@@ -900,7 +922,7 @@ void draw_environment_section(AppState& state) {
         light.envmap_path.empty() ? std::string()
                                   : fs::path(light.envmap_path).filename().string();
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo(L("##envmap", ""),
+    if (ImGui::BeginCombo("##envmap",
                           current.empty() ? L("解析式影棚（无贴图）", "Analytic studio rig")
                                           : current.c_str())) {
         if (ImGui::Selectable(L("解析式影棚（无贴图）", "Analytic studio rig"),
@@ -941,7 +963,7 @@ void draw_environment_section(AppState& state) {
 }
 
 void draw_background_section(AppState& state) {
-    if (!section_header(L("背景与相机", "Background & camera"))) return;
+    if (!section_header(L("背景与相机###camera", "Background & camera###camera"))) return;
     int mode = static_cast<int>(state.settings.background);
     const char* modes[] = {L("透明", "Transparent"), L("纯色", "Solid")};
     // BgMode: Transparent = 0, Solid = 1
@@ -971,7 +993,8 @@ void draw_background_section(AppState& state) {
 }
 
 void draw_material_response_section(AppState& state) {
-    if (!section_header(L("材质响应", "Material response"))) return;
+    if (!section_header(L("材质响应###material-response", "Material response###material-response")))
+        return;
     slider_with_input(L("平铺", "Tiling"), &state.settings.tiling, 0.25f, 8.0f, "%.2f");
     slider_with_input(L("法线强度", "Normal strength"), &state.settings.normal_strength, 0.0f,
                       3.0f, "%.2f");
@@ -980,7 +1003,7 @@ void draw_material_response_section(AppState& state) {
 }
 
 void draw_output_section(AppState& state) {
-    if (!section_header(L("输出与后端", "Output & backend"), true)) return;
+    if (!section_header(L("输出与后端###output", "Output & backend###output"), true)) return;
     int width = static_cast<int>(state.settings.width);
     int height = static_cast<int>(state.settings.height);
     // Drag fields, not steppers: two numbers separated by a x read as one value,
@@ -1082,7 +1105,7 @@ void draw_preset_section(AppState& state) {
         state.preset_refresh_pending = false;
         refresh_presets(state);
     }
-    if (!section_header(L("预设", "Presets"), true)) return;
+    if (!section_header(L("预设###presets", "Presets###presets"), true)) return;
 
     const sbp::PresetInfo* selected =
         state.preset_index >= 0 &&
@@ -1100,7 +1123,7 @@ void draw_preset_section(AppState& state) {
         std::snprintf(current, sizeof(current), "%s", L("（未选择）", "(none)"));
     }
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo(L("##preset", ""), current)) {
+    if (ImGui::BeginCombo("##preset", current)) {
         for (int i = 0; i < static_cast<int>(state.preset_entries.size()); ++i) {
             const sbp::PresetInfo& info = state.preset_entries[static_cast<std::size_t>(i)];
             std::string label = info.name + "  ·  " + scope_label(info.scope);
@@ -1147,10 +1170,10 @@ void draw_preset_section(AppState& state) {
     }
 
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint(L("##presetname", ""), L("预设名称", "Preset name"), state.preset_name,
+    ImGui::InputTextWithHint("##presetname", L("预设名称", "Preset name"), state.preset_name,
                              sizeof(state.preset_name));
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint(L("##presetdesc", ""), L("一句描述（可选）", "One-line note (optional)"),
+    ImGui::InputTextWithHint("##presetdesc", L("一句描述（可选）", "One-line note (optional)"),
                              state.preset_description, sizeof(state.preset_description));
     // A single-line field clips whatever does not fit; the tooltip is how the
     // whole note stays readable without growing the panel.
@@ -1493,6 +1516,17 @@ void draw_menu(AppState& state) {
         }
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu(L("语言", "Language"))) {
+        if (ImGui::MenuItem("简体中文", nullptr,
+                            g_language.load(std::memory_order_relaxed) == ui::Language::Chinese)) {
+            set_language(ui::Language::Chinese);
+        }
+        if (ImGui::MenuItem("English", nullptr,
+                            g_language.load(std::memory_order_relaxed) == ui::Language::English)) {
+            set_language(ui::Language::English);
+        }
+        ImGui::EndMenu();
+    }
     if (ImGui::BeginMenu(L("帮助", "Help"))) {
         if (ImGui::MenuItem(L("说明 / 快捷键", "About / shortcuts"))) state.show_help = true;
         ImGui::EndMenu();
@@ -1729,6 +1763,7 @@ void shutdown_gui(AppState& state) {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr;   // no stray imgui.ini next to the binary
+    init_language();
     sync_theme();
     load_fonts();
     ImGui_ImplMetal_Init(_device);
@@ -1753,7 +1788,8 @@ void shutdown_gui(AppState& state) {
     [super viewDidLoad];
     ImGui_ImplOSX_Init(self.view);
     [NSApp activateIgnoringOtherApps:YES];
-    self.view.window.title = @"ShaderBallPreview — Lighting Editor";
+    self.view.window.title = [NSString stringWithFormat:@"ShaderBallPreview — %@",
+                              [NSString stringWithUTF8String:L("灯光编辑器", "Lighting Editor")]];
     self.view.window.minSize = NSMakeSize(960, 600);
 
     if (g_exit_after_seconds > 0.0 && g_capture_path.empty()) {
